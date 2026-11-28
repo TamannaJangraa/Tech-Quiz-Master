@@ -19,6 +19,11 @@ const questionSchema = new mongoose.Schema({
         type: String,
         enum: ["A", "B", "C", "D"],
         required: true
+    },
+    explanation: {
+        type: String,
+        default: "",
+        trim: true
     }
 });
 questionSchema.virtual("answerText").get(function () {

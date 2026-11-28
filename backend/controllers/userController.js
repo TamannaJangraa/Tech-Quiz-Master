@@ -2,6 +2,7 @@ import User from "../model/user.js";
 import Quiz from "../model/Quiz.js";
 import Result from "../model/Result.js";
 import { getAuth } from "@clerk/express";
+import { Webhook } from "svix";
 
 // ========================================
 // ADMIN DASHBOARD STATS
@@ -27,10 +28,15 @@ export const getStats = async (req, res) => {
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
 
     const activeUsers = await User.countDocuments({
-      lastActiveDate: { $gte: fiveMinutesAgo },
+      $or: [
+        { lastActiveDate: { $gte: fiveMinutesAgo } },
+        { status: "Active" },
+      ],
     });
 
-    const inactiveUsers = totalUsers - activeUsers;
+    const inactiveUsers = await User.countDocuments({
+      status: "Inactive",
+    });
 
     const pendingUsers = await User.countDocuments({
       eligibilityStatus: "pending",
@@ -619,70 +625,179 @@ export const registerStudent = async (req, res) => {
 
 
 // ========================================
+// GET CURRENT USER PROFILE
+// ========================================
+
+export const getMyProfile = async (req, res) => {
+  try {
+    const { userId } = getAuth(req);
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
+    }
+
+    const user = await User.findOne({ clerkID: userId }).lean();
+
+    // A student is "registered" once they have submitted the registration
+    // form, which is the only place a mobile number is stored.
+    const registered = Boolean(
+      user &&
+        user.mobileNumber &&
+        String(user.mobileNumber).trim()
+    );
+
+    return res.json({
+      success: true,
+      registered,
+      profile: user
+        ? {
+            fullName: user.fullName || "",
+            email: user.email || "",
+            mobileNumber: user.mobileNumber || "",
+            role: user.role || "student",
+            eligibilityStatus:
+              user.eligibilityStatus || "pending",
+          }
+        : null,
+    });
+  } catch (err) {
+    console.error("Get profile error:", err);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load profile",
+    });
+  }
+};
+
+
+// ========================================
 // CLERK WEBHOOK
 // ========================================
 
 export const clerkWebhook = async (req, res) => {
   try {
-    const event = req.body;
+    const signingSecret = process.env.CLERK_WEBHOOK_SECRET;
+    if (!signingSecret) {
+      console.error("[Webhook] CLERK_WEBHOOK_SECRET is not configured.");
+      return res.status(503).json({
+        success: false,
+        message: "Webhook verification is not configured.",
+      });
+    }
 
-    if (event.type === "user.created") {
-      const {
-        id,
-        email_addresses,
-        first_name,
-        last_name,
-      } = event.data;
+    if (!Buffer.isBuffer(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: "Webhook body was not received in raw format.",
+      });
+    }
 
-      const primaryEmail =
-        email_addresses &&
-        email_addresses.length > 0
-          ? email_addresses[0].email_address
-          : "";
+    const svixHeaders = {
+      "svix-id": req.get("svix-id"),
+      "svix-timestamp": req.get("svix-timestamp"),
+      "svix-signature": req.get("svix-signature"),
+    };
+
+    let event;
+    try {
+      const webhook = new Webhook(signingSecret);
+      event = webhook.verify(req.body.toString("utf8"), svixHeaders);
+    } catch (verificationError) {
+      console.warn("[Webhook] Rejected request: invalid signature or payload.");
+      return res.status(400).json({
+        success: false,
+        message: "Invalid webhook signature.",
+      });
+    }
+
+    if (!event || typeof event.type !== "string" || !event.data) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid webhook event payload.",
+      });
+    }
+
+    if (event.type === "user.created" || event.type === "user.updated") {
+      const { id, email_addresses = [], first_name, last_name } = event.data;
+      if (!id) {
+        return res.status(400).json({
+          success: false,
+          message: "Webhook user ID is missing.",
+        });
+      }
+
+      const primaryEmailRecord = email_addresses.find(
+        (email) => email.id === event.data.primary_email_address_id
+      ) || email_addresses[0];
+      const primaryEmail = primaryEmailRecord?.email_address || "";
 
       await User.findOneAndUpdate(
         { clerkID: id },
         {
-          clerkID: id,
-          email: primaryEmail,
-          fullName:
-            `${first_name || ""} ${
-              last_name || ""
-            }`.trim(),
-
-          role: "student",
-
-          isLoggedIn: false,
-
-          lastActiveDate: new Date(),
-
-          eligibilityStatus: "pending",
+          $set: {
+            clerkID: id,
+            email: primaryEmail,
+            fullName: `${first_name || ""} ${last_name || ""}`.trim(),
+          },
+          $setOnInsert: {
+            role: "student",
+            isLoggedIn: false,
+            lastActiveDate: new Date(),
+            eligibilityStatus: "pending",
+          },
         },
-        {
-          upsert: true,
-          new: true,
-        }
+        { upsert: true, new: true, setDefaultsOnInsert: true }
       );
 
-      console.log(
-        `[Webhook] User created: ${primaryEmail}`
-      );
+      console.log(`[Webhook] Verified ${event.type} event processed for user ${id}.`);
+    } else if (event.type === "user.deleted") {
+      const { id } = event.data;
+      if (!id) {
+        return res.status(400).json({
+          success: false,
+          message: "Webhook user ID is missing.",
+        });
+      }
+
+      // Remove only the record matching this Clerk ID. findOneAndDelete is
+      // atomic and idempotent: if the record is already gone it simply
+      // resolves to null, so repeated events never error out. Admin accounts
+      // are explicitly excluded so our admin is never auto-removed.
+      const deletedUser = await User.findOneAndDelete({
+        clerkID: id,
+        role: { $ne: "admin" },
+      });
+
+      if (deletedUser) {
+        console.log(`[Webhook] user.deleted processed for user ${id}.`);
+      } else {
+        const protectedUser = await User.findOne({ clerkID: id });
+
+        if (protectedUser?.role === "admin") {
+          console.warn(
+            `[Webhook] Skipped deletion of admin user ${id}.`
+          );
+        } else {
+          console.log(
+            `[Webhook] user.deleted for ${id}: no matching record (already removed).`
+          );
+        }
+      }
     }
 
     return res.status(200).json({
       success: true,
       message: "Webhook processed",
     });
-
   } catch (err) {
-    console.error(
-      "Webhook Error:",
-      err
-    );
-
+    console.error("[Webhook] Processing error:", err?.message || err);
     return res.status(500).json({
       success: false,
-      message: "Webhook failed",
+      message: "Webhook processing failed.",
     });
   }
 };

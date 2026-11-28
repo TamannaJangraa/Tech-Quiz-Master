@@ -9,8 +9,13 @@ import {
   deleteQuiz,
   uploadQuiz,
   getAllQuizzes,
+  getPublicQuizzes,
   updateQuiz,
+  toggleUserStatus,
+  promoteUserToAdmin,
 } from "../controllers/adminController.js";
+
+import { generateQuiz } from "../controllers/aiController.js";
 
 import {
   protect,
@@ -66,13 +71,43 @@ router.delete(
 );
 
 // ========================================
+// AI QUIZ GENERATION (ADMIN)
+// Saving reuses the existing /upload-quiz endpoint.
+// ========================================
+
+router.post(
+  "/ai/generate",
+  protect,
+  isAdmin,
+  generateQuiz
+);
+
+// ========================================
+// USER MANAGEMENT (ADMIN)
+// ========================================
+
+router.put(
+  "/user/:id/status",
+  protect,
+  isAdmin,
+  toggleUserStatus
+);
+
+router.post(
+  "/promote-admin",
+  protect,
+  isAdmin,
+  promoteUserToAdmin
+);
+
+// ========================================
 // PUBLIC / USER QUIZ ROUTE
 // ========================================
 
 router.get(
   "/public-quizzes",
   protect,
-  getAllQuizzes
+  getPublicQuizzes
 );
 
 export default router;

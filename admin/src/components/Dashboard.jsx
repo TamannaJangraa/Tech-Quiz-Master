@@ -2,6 +2,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useApi } from "../services/api/api.js";
 import Navbar from "./navbar.jsx";
+import AIGenerator from "./AIGenerator.jsx";
 
 import {
   Upload,
@@ -9,8 +10,9 @@ import {
   Clock,
   FileQuestion,
   Users,
-  Activity,
-  AlertCircle,
+UserPlus,
+Activity,
+AlertCircle,
   CheckCircle2,
   Eye,
   Loader2,
@@ -81,6 +83,9 @@ function parseCSVText(csvText) {
 }
 
 const Dashboard = () => {
+  const [showAddAdmin, setShowAddAdmin] = useState(false);
+const [adminEmail, setAdminEmail] = useState("");
+const [addingAdmin, setAddingAdmin] = useState(false);
   const [technology, setTechnology] = useState("");
   const [level, setLevel] = useState("Basic");
   const [timeLimit, setTimeLimit] = useState(30);
@@ -218,6 +223,76 @@ const Dashboard = () => {
 
     return () => clearTimeout(timer);
   }, [toast.show]);
+ 
+
+  // =========================================================
+  // PROMOTE USER TO ADMIN
+  // =========================================================
+  const handleAddAdmin = async () => {
+    if (!adminEmail.trim() || addingAdmin) return;
+
+    try {
+      setAddingAdmin(true);
+
+      await request(
+        "/admin/promote-admin",
+        "POST",
+        { email: adminEmail.trim() }
+      );
+
+      setToast({
+        show: true,
+        type: "success",
+        message: `${adminEmail} has been promoted to admin`,
+      });
+
+      setShowAddAdmin(false);
+      setAdminEmail("");
+    } catch (err) {
+      setToast({
+        show: true,
+        type: "error",
+        message: err.message || "Failed to add admin",
+      });
+    } finally {
+      setAddingAdmin(false);
+    }
+  };
+
+  // =========================================================
+  // TOGGLE USER STATUS (Active / Inactive)
+  // =========================================================
+  const handleToggleStatus = async (userId, currentStatus) => {
+    try {
+      const result = await request(
+        `/admin/user/${userId}/status`,
+        "PUT"
+      );
+
+      const newStatus = result?.user?.status;
+
+      setDetailsModal((prev) => ({
+        ...prev,
+        data: prev.data.map((u) =>
+          (u._id || u.id) === userId
+            ? { ...u, status: newStatus }
+            : u
+        ),
+      }));
+
+      setToast({
+        show: true,
+        type: "success",
+        message: `User status changed to "${newStatus}"`,
+      });
+    } catch (err) {
+      setToast({
+        show: true,
+        type: "error",
+        message: err.message || "Failed to update status",
+      });
+    }
+  };
 
   // =========================================================
   // VALIDATE FORM
@@ -576,16 +651,29 @@ const Dashboard = () => {
               </p>
             </div>
 
-            <div className="flex w-fit items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-              <Activity
-                size={18}
-                className="text-indigo-600"
-              />
+            <div className="flex flex-wrap items-center gap-3">
+  {/* Add Admin Button */}
+  <button
+    type="button"
+    onClick={() => setShowAddAdmin(true)}
+    className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+  >
+    <UserPlus size={18} />
+    Add Admin
+  </button>
 
-              <span className="text-sm font-semibold text-slate-700">
-                Platform Overview
-              </span>
-            </div>
+  {/* Platform Overview */}
+  <div className="flex w-fit items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+    <Activity
+      size={18}
+      className="text-indigo-600"
+    />
+
+    <span className="text-sm font-semibold text-slate-700">
+      Platform Overview
+    </span>
+  </div>
+</div>
 
           </div>
         </section>
@@ -1304,6 +1392,9 @@ const Dashboard = () => {
 
               </div>
             </div>
+
+            {/* AI QUIZ GENERATOR */}
+            <AIGenerator />
           </section>
 
           {/* ===================================================
@@ -1437,6 +1528,107 @@ const Dashboard = () => {
           </aside>
         </div>
       </main>
+
+      {/* =======================================================
+          ADD ADMIN MODAL
+      ======================================================== */}
+      {showAddAdmin && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 px-4 backdrop-blur-sm"
+          onClick={() => setShowAddAdmin(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* MODAL HEADER */}
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                  <UserPlus size={21} />
+                </div>
+
+                <div>
+                  <h2 className="text-lg font-extrabold text-slate-900">
+                    Add Administrator
+                  </h2>
+
+                  <p className="text-xs text-slate-500">
+                    Give an existing user administrator access
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowAddAdmin(false)}
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* MODAL BODY */}
+            <div className="space-y-5 px-6 py-6">
+              <div>
+                <label className="mb-2 block text-sm font-semibold text-slate-700">
+                  Administrator Email
+                </label>
+
+                <input
+                  type="email"
+                  value={adminEmail}
+                  onChange={(e) => setAdminEmail(e.target.value)}
+                  placeholder="Enter registered user's email"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100"
+                />
+
+                <p className="mt-2 text-xs text-slate-400">
+                  The user must already be registered on Tech Quiz Master.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-4">
+                <div className="flex gap-3">
+                  <Info
+                    size={18}
+                    className="mt-0.5 shrink-0 text-indigo-600"
+                  />
+
+                  <p className="text-xs leading-5 text-indigo-700">
+                    After confirmation, this user&apos;s role will be changed
+                    from participant to administrator.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* MODAL FOOTER */}
+            <div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50 px-6 py-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddAdmin(false);
+                  setAdminEmail("");
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                disabled={!adminEmail.trim() || addingAdmin}
+                onClick={handleAddAdmin}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <UserPlus size={17} />
+                {addingAdmin ? "Adding..." : "Add Admin"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* =======================================================
           DETAILS MODAL
@@ -1768,6 +1960,10 @@ const Dashboard = () => {
                           Last Active
                         </th>
 
+                        <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Action
+                        </th>
+
                       </tr>
 
                     </thead>
@@ -1804,7 +2000,7 @@ const Dashboard = () => {
 
                           <td className="px-5 py-4">
 
-                            {user.isLoggedIn ? (
+                            {(user.status === "Active" || !user.status) ? (
                               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
                                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                                 Active
@@ -1824,6 +2020,33 @@ const Dashboard = () => {
                                   user.lastActiveDate
                                 ).toLocaleString()
                               : "Never"}
+                          </td>
+
+                          <td className="px-5 py-4">
+                            {(user.role && user.role.toLowerCase() !== "admin") ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleStatus(
+                                    user._id || user.id,
+                                    user.status
+                                  )
+                                }
+                                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                                  user.status === "Inactive"
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                }`}
+                              >
+                                {user.status === "Inactive"
+                                  ? "Activate"
+                                  : "Deactivate"}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400 italic">
+                                Protected
+                              </span>
+                            )}
                           </td>
 
                         </tr>

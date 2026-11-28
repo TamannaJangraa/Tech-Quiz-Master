@@ -46,14 +46,15 @@ const Question = ({
         <div className="mt-7 grid gap-3.5">
 
           {options.map((option, index) => {
+            const optionKey = labels[index];
             const isSelected =
-              selectedAnswer === option;
+              selectedAnswer === optionKey;
 
             return (
               <button
                 key={index}
                 type="button"
-                onClick={() => onAnswer(option)}
+                onClick={() => onAnswer(optionKey)}
                 aria-pressed={isSelected}
                 className={`group relative flex w-full items-center gap-4 rounded-xl border-2 p-4 text-left transition-all duration-200 sm:p-5 ${
                   isSelected

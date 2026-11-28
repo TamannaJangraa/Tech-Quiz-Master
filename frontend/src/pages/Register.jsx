@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   useAuth,
@@ -15,7 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import Navbar from "../components/Navbar.jsx";
-import { registerStudent } from "../services/api.js";
+import { apiRequest, registerStudent } from "../services/api.js";
 
 const Register = () => {
   const navigate = useNavigate();
@@ -48,6 +48,78 @@ const Register = () => {
 
   const [error, setError] =
     useState("");
+
+  const [checkingProfile, setCheckingProfile] =
+    useState(true);
+
+  // ========================================
+  // CHECK EXISTING PROFILE
+  // ========================================
+
+  useEffect(() => {
+    if (!isLoaded) return;
+
+    if (!isSignedIn) {
+      setCheckingProfile(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const checkRegistration = async () => {
+      try {
+        const token = await getToken();
+
+        const data = await apiRequest(
+          "/users/me",
+          "GET",
+          null,
+          token
+        );
+
+        if (cancelled) return;
+
+        // Registration happens only once. Existing users are sent home
+        // instead of being shown the registration form again.
+        if (data?.registered) {
+          navigate("/", { replace: true });
+          return;
+        }
+
+        // Prefill anything we already know about this signed-in user.
+        if (data?.profile) {
+          if (data.profile.fullName) {
+            setFullName(data.profile.fullName);
+          }
+
+          if (data.profile.email) {
+            setEmail(data.profile.email);
+          }
+
+          if (data.profile.mobileNumber) {
+            setMobileNumber(
+              data.profile.mobileNumber
+            );
+          }
+        }
+      } catch (err) {
+        console.error(
+          "Profile check error:",
+          err
+        );
+      } finally {
+        if (!cancelled) {
+          setCheckingProfile(false);
+        }
+      }
+    };
+
+    checkRegistration();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoaded, isSignedIn, getToken, navigate]);
 
   // ========================================
   // SUBMIT
@@ -157,6 +229,26 @@ const Register = () => {
             </button>
           </SignInButton>
 
+        </div>
+      </div>
+    );
+  }
+
+  // ========================================
+  // CHECKING EXISTING REGISTRATION
+  // ========================================
+
+  if (checkingProfile) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+
+        <div className="flex min-h-[80vh] flex-col items-center justify-center">
+          <div className="h-11 w-11 animate-spin rounded-full border-4 border-indigo-100 border-t-indigo-600" />
+
+          <p className="mt-4 text-sm font-medium text-slate-500">
+            Checking your profile...
+          </p>
         </div>
       </div>
     );

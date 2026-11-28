@@ -9,14 +9,24 @@ const userSchema = new mongoose.Schema(
     },
     email: { 
       type: String, 
-      required: true 
+      required: true,
+      set: (v) => (v ? v.toLowerCase().trim() : v),
     },
     fullName: { 
       type: String 
     },
+    mobileNumber: {
+      type: String,
+    },
     role: { 
       type: String, 
+      enum: ["student", "admin"],
       default: "student" 
+    },
+    status: {
+      type: String,
+      enum: ["Active", "Inactive"],
+      default: "Active",
     },
     isLoggedIn: { 
       type: Boolean, 
@@ -29,11 +39,8 @@ const userSchema = new mongoose.Schema(
     eligibilityStatus: {
       type: String,
       enum: ["approved", "pending", "rejected"],
-      default: "pending",
+      default: "approved",
     },
-    mobileNumber: {
-      type: String,
-    }
   },
   { timestamps: true }
 );

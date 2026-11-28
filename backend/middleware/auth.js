@@ -33,6 +33,8 @@ const syncUserFromClerk = async (clerkUserId) => {
                 fullName: `${clerkUser.firstName || ""} ${clerkUser.lastName || ""}`.trim(),
                 role: role,
                 isLoggedIn: true,
+                status: "Active",
+                eligibilityStatus: "approved",
             },
             { upsert: true, new: true, setDefaultsOnInsert: true }
         );

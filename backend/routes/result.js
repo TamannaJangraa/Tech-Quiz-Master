@@ -2,8 +2,10 @@ import express from "express";
 
 import {
   startQuizAttempt,
+  getMyAttempt,
   createMyResult,
   getMyResults,
+  getMyAnalysis,
   getLeaderboard,
 } from "../controllers/resultController.js";
 
@@ -19,6 +21,16 @@ router.post(
   "/start-attempt",
   protect,
   startQuizAttempt
+);
+
+// ========================================
+// RESUME QUIZ ATTEMPT (persisted shuffled order)
+// ========================================
+
+router.get(
+  "/attempt/:attemptId",
+  protect,
+  getMyAttempt
 );
 
 // ========================================
@@ -39,6 +51,16 @@ router.get(
   "/my-results",
   protect,
   getMyResults
+);
+
+// ========================================
+// GET MY PERFORMANCE ANALYSIS
+// ========================================
+
+router.get(
+  "/analysis",
+  protect,
+  getMyAnalysis
 );
 
 // ========================================

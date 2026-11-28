@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@clerk/react";
 import {
@@ -29,43 +29,18 @@ const Result = () => {
   } = location.state || {};
 
   const [saved, setSaved] = useState(false);
+  const [serverResult, setServerResult] = useState(null);
+  const [saveError, setSaveError] = useState("");
+  const submitStarted = useRef(false);
 
-  // ========================================
-  // SCORE CALCULATION
-  // ========================================
-
-  const correctAnswers =
-    quiz?.questions?.filter((question, index) => {
-      const selectedAnswer = answers?.[index];
-
-      if (question.answerText) {
-        return selectedAnswer === question.answerText;
-      }
-
-      const answerIndex = ["A", "B", "C", "D"].indexOf(
-        question.answerKey
-      );
-
-      return (
-        selectedAnswer ===
-        question.options?.[answerIndex]
-      );
-    }) || [];
-
-  const score = correctAnswers.length;
-
-  const totalQuestions =
-    quiz?.questions?.length || 0;
-
-  const wrongAnswers =
-    totalQuestions - score;
-
-  const percentage =
-    totalQuestions > 0
-      ? Math.round(
-          (score / totalQuestions) * 100
-        )
-      : 0;
+  // All score fields below come from the server response, never browser math.
+  const score = serverResult?.correct ?? 0;
+  const totalQuestions = serverResult?.totalQuestions ?? quiz?.questions?.length ?? 0;
+  const wrongAnswers = serverResult?.wrong ?? 0;
+  const percentage = totalQuestions > 0
+    ? Math.round((score / totalQuestions) * 100)
+    : 0;
+  const answerReview = serverResult?.answerReview || [];
 
   // ========================================
   // PERFORMANCE MESSAGE
@@ -126,121 +101,48 @@ const Result = () => {
   const scoreStyle = getScoreStyle();
 
   // ========================================
-  // SAVE RESULT
+  // SUBMIT ANSWERS FOR SERVER-SIDE GRADING
   // ========================================
 
   useEffect(() => {
-    if (!quiz || !answers || !playerName) return;
+    if (!quiz || !Array.isArray(answers) || !attemptId || submitStarted.current) return;
+    submitStarted.current = true;
 
-    const saveResult = async () => {
+    const submitAnswers = async () => {
       try {
         const token = await getToken();
-
-        const answerReview =
-          quiz.questions.map(
-            (question, index) => {
-              const selectedAnswer =
-                answers?.[index] || "";
-
-              let correctAnswer = "";
-
-              if (question.answerText) {
-                correctAnswer =
-                  question.answerText;
-              } else if (
-                question.answerKey
-              ) {
-                const answerIndex = [
-                  "A",
-                  "B",
-                  "C",
-                  "D",
-                ].indexOf(
-                  question.answerKey
-                );
-
-                correctAnswer =
-                  question.options?.[
-                    answerIndex
-                  ] || "";
-              }
-
-              const isCorrect =
-                selectedAnswer ===
-                correctAnswer;
-
-              return {
-                question:
-                  question.question,
-                selectedAnswer,
-                correctAnswer,
-                isCorrect,
-                explanation:
-                  question.explanation ||
-                  `The correct answer is "${correctAnswer}". Review this concept and try the question again.`,
-              };
-            }
-          );
-
-        const resultData = {
-          attemptId: attemptId,
-          playerName: playerName,
-          technology: quiz.technology,
-          level: quiz.level,
-          totalQuestions: totalQuestions,
-          correct: score,
-          wrong: wrongAnswers,
-          timeTaken: 0,
-          startDate: new Date(),
-          answerReview,
+        const payload = {
+          attemptId,
+          answers: quiz.questions.map((question, index) => ({
+            questionId: question._id,
+            selectedOption: answers[index] || "",
+          })),
         };
-
-        console.log(
-          "SENDING RESULT:",
-          resultData
-        );
-
         const response = await apiRequest(
           "/results/save-result",
           "POST",
-          resultData,
+          payload,
           token
         );
-
-        console.log(
-          "RESULT SAVED:",
-          response
-        );
-
+        if (!response?.result) throw new Error("The server did not return a graded result.");
+        setServerResult(response.result);
         setSaved(true);
+        localStorage.removeItem("techQuizPendingAttempt");
       } catch (error) {
-        console.error(
-          "SAVE RESULT ERROR:",
-          error
-        );
+        console.error("SUBMIT RESULT ERROR:", error);
+        setSaveError(error.message || "Unable to submit your result. Please retry.");
+        submitStarted.current = false;
       }
     };
 
-    if (!saved) {
-      saveResult();
-    }
-  }, [
-    getToken,
-    quiz,
-    answers,
-    playerName,
-    totalQuestions,
-    score,
-    wrongAnswers,
-    saved,
-    attemptId,
-  ]);
+    submitAnswers();
+  }, [getToken, quiz, answers, attemptId]);
 
   // ========================================
   // DIRECT RESULT PAGE OPEN
   // ========================================
 
-  if (!quiz || !answers || !playerName) {
+  if (!quiz || !answers || !playerName || !attemptId) {
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar />
@@ -268,6 +170,20 @@ const Result = () => {
           </button>
 
         </div>
+      </div>
+    );
+  }
+
+  if (!serverResult) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <main className="mx-auto flex min-h-[75vh] max-w-xl flex-col items-center justify-center px-5 text-center">
+          <Trophy size={42} className="text-indigo-600" />
+          <h1 className="mt-5 text-2xl font-bold text-slate-900">{saveError ? "Result submission failed" : "Submitting your quiz..."}</h1>
+          <p className="mt-2 text-slate-500">{saveError || "Your answers are being checked securely by the server."}</p>
+          {saveError && <button onClick={() => { submitStarted.current = false; setSaveError(""); window.location.reload(); }} className="mt-6 rounded-xl bg-indigo-600 px-6 py-3 font-semibold text-white">Retry submission</button>}
+        </main>
       </div>
     );
   }
@@ -307,7 +223,7 @@ const Result = () => {
               <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-indigo-100 sm:text-base">
                 You have completed the{" "}
                 <span className="font-semibold text-white">
-                  {quiz.technology}
+                  {serverResult.technology || quiz.technology}
                 </span>{" "}
                 quiz.
               </p>
@@ -397,7 +313,7 @@ const Result = () => {
                       </p>
 
                       <p className="mt-1 text-lg font-bold capitalize text-slate-900">
-                        {quiz.technology}
+                        {serverResult.technology || quiz.technology}
                       </p>
                     </div>
 
@@ -407,7 +323,7 @@ const Result = () => {
                       </p>
 
                       <p className="mt-1 text-lg font-bold capitalize text-indigo-600">
-                        {quiz.level}
+                        {serverResult.level || quiz.level}
                       </p>
                     </div>
 
@@ -505,36 +421,11 @@ const Result = () => {
 
           <div className="space-y-4">
 
-            {quiz.questions.map(
+            {answerReview.map(
               (question, index) => {
-                const selectedAnswer =
-                  answers[index];
-
-                let correctAnswer =
-                  question.answerText;
-
-                if (
-                  !correctAnswer &&
-                  question.answerKey
-                ) {
-                  const answerIndex = [
-                    "A",
-                    "B",
-                    "C",
-                    "D",
-                  ].indexOf(
-                    question.answerKey
-                  );
-
-                  correctAnswer =
-                    question.options?.[
-                      answerIndex
-                    ];
-                }
-
-                const isCorrect =
-                  selectedAnswer ===
-                  correctAnswer;
+                const selectedAnswer = question.selectedAnswer;
+                const correctAnswer = question.correctAnswer;
+                const isCorrect = question.isCorrect;
 
                 return (
                   <div

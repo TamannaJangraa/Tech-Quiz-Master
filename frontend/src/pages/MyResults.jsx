@@ -12,6 +12,7 @@ import {
   CalendarDays,
   BarChart3,
   FileQuestion,
+  Sparkles,
 } from "lucide-react";
 import { apiRequest } from "../services/api";
 import Navbar from "../components/Navbar";
@@ -175,13 +176,23 @@ const MyResults = () => {
             </p>
           </div>
 
-          <button
-            onClick={() => navigate("/")}
-            className="flex w-fit items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 font-semibold text-white shadow-md shadow-indigo-100 transition hover:bg-indigo-700"
-          >
-            Back to Home
-            <ArrowRight size={17} />
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              onClick={() => navigate("/analysis")}
+              className="flex w-fit items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 font-semibold text-white shadow-md shadow-indigo-100 transition hover:bg-indigo-700"
+            >
+              <Sparkles size={17} />
+              Performance Analysis
+            </button>
+
+            <button
+              onClick={() => navigate("/")}
+              className="flex w-fit items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 font-semibold text-slate-700 shadow-sm transition hover:border-indigo-300 hover:text-indigo-600"
+            >
+              Back to Home
+              <ArrowRight size={17} />
+            </button>
+          </div>
 
         </div>
 

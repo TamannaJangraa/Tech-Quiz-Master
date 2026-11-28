@@ -5,7 +5,7 @@ import {
   useUser,
 } from "@clerk/react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { Trophy, BarChart3 } from "lucide-react";
+import { Trophy, BarChart3, Sparkles } from "lucide-react";
 
 const ADMIN_USER_ID = "user_3GzMxeTh7XrwPpPOEL0ybOpvvYN";
 
@@ -87,6 +87,28 @@ const Navbar = () => {
 
               <span className="hidden md:inline">
                 My Results
+              </span>
+            </button>
+          )}
+
+          {/* Performance Analysis */}
+          {isLoaded && isSignedIn && (
+            <button
+              onClick={() => navigate("/analysis")}
+              className={`group flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all duration-200 sm:px-4 ${
+                isActive("/analysis")
+                  ? "bg-indigo-50 text-indigo-600"
+                  : "text-slate-600 hover:bg-slate-50 hover:text-indigo-600"
+              }`}
+            >
+              <Sparkles
+                size={18}
+                strokeWidth={2}
+                className="transition-transform group-hover:scale-110"
+              />
+
+              <span className="hidden md:inline">
+                Analysis
               </span>
             </button>
           )}

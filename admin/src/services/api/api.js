@@ -29,7 +29,10 @@ export const apiRequest = async (
     const res = await fetch(`${BASE_URL}${endpoint}`, options);
     if(!res.ok){
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.message || "API Error");
+    const error = new Error(errorData.message || "API Error");
+    error.code = errorData.code;
+    error.status = res.status;
+    throw error;
 
     }
     return res.json();

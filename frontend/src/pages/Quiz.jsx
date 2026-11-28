@@ -36,9 +36,20 @@ const STORAGE_KEY = "techQuizPendingAttempt";
 const Quiz = () => {
   const { getToken } = useAuth();
 
-  const { isLoaded, isSignedIn } = useUser();
+  const { isLoaded, isSignedIn, user } = useUser();
 
   const navigate = useNavigate();
+
+  // Prefer the name from the authenticated Clerk profile so returning users
+  // never have to type it again. Falls back to the email handle if needed.
+  const clerkName = (
+    user?.fullName ||
+    `${user?.firstName || ""} ${user?.lastName || ""}`.trim() ||
+    user?.username ||
+    (user?.emailAddresses?.find(
+      (e) => e.id === user.primaryEmailAddressId
+    )?.emailAddress || "").split("@")[0]
+  ).trim();
 
   const [quizzes, setQuizzes] = useState([]);
 
@@ -64,7 +75,15 @@ const Quiz = () => {
   const [startingAttempt, setStartingAttempt] =
     useState(false);
 
+  const [deadline, setDeadline] = useState(null);
+
+  const [timeRemaining, setTimeRemaining] = useState(null);
+
   const attemptStartedRef = useRef(false);
+
+  const autoSubmitRef = useRef(false);
+
+  const deadlineRef = useRef(null);
 
   // ========================================
   // LOAD QUIZZES
@@ -151,6 +170,75 @@ const Quiz = () => {
   }, [isSignedIn]);
 
   // ========================================
+  // AUTO-FILL PLAYER NAME
+  // ========================================
+
+  // Signed-in users already have a name in their Clerk profile, so skip the
+  // name screen for them. It is only kept when Clerk has no usable name, or
+  // when there is a saved attempt to resume (so that option stays reachable).
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn || nameSubmitted) return;
+
+    if (!clerkName) return;
+
+    setPlayerName((prev) => prev || clerkName);
+
+    let hasSavedAttempt = false;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        hasSavedAttempt = Boolean(
+          parsed?.quiz && parsed?.attemptId
+        );
+      }
+    } catch {
+      hasSavedAttempt = false;
+    }
+
+    if (!hasSavedAttempt) {
+      setNameSubmitted(true);
+    }
+  }, [isLoaded, isSignedIn, clerkName, nameSubmitted]);
+
+  // ========================================
+  // SMART QUIZ TIMER
+  // ========================================
+
+  useEffect(() => {
+    if (!quiz || !deadline || !attemptId) return;
+
+    const updateTimer = () => {
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setTimeRemaining(remaining);
+
+      if (remaining <= 0 && !autoSubmitRef.current) {
+        autoSubmitRef.current = true;
+        navigate("/result", {
+          state: {
+            quiz,
+            answers,
+            playerName,
+            attemptId,
+            timedOut: true,
+          },
+        });
+      }
+    };
+
+    updateTimer();
+    const timerId = setInterval(updateTimer, 1000);
+    return () => clearInterval(timerId);
+  }, [quiz, deadline, attemptId, answers, playerName, navigate]);
+
+  const formatTime = (seconds) => {
+    const safeSeconds = Math.max(0, seconds || 0);
+    const minutes = Math.floor(safeSeconds / 60);
+    const remainingSeconds = safeSeconds % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
+  };
+
+  // ========================================
   // NAME SUBMIT
   // ========================================
 
@@ -175,7 +263,7 @@ const Quiz = () => {
   // SELECT QUIZ
   // ========================================
 
-  const handleSelectQuiz = (
+  const handleSelectQuiz = async (
     selectedQuiz
   ) => {
     console.log(
@@ -183,15 +271,30 @@ const Quiz = () => {
       selectedQuiz
     );
 
-    setQuiz(selectedQuiz);
+    if (startingAttempt) return;
 
+    // Reset any previous attempt state before creating a new one.
     setCurrentQuestion(0);
-
     setAnswers([]);
-
     setAttemptId(null);
+    setDeadline(null);
+    deadlineRef.current = null;
+    setTimeRemaining(null);
+    autoSubmitRef.current = false;
 
     attemptStartedRef.current = false;
+
+    // The server creates the attempt (with its randomised question + option
+    // order) first. We only reveal the questions once that order is fixed, so
+    // the sequence never flickers or reshuffles on screen.
+    const attempt = await createPendingAttempt(selectedQuiz);
+
+    if (!attempt) return; // error already surfaced to the user
+
+    setQuiz({
+      ...selectedQuiz,
+      questions: attempt.questions,
+    });
   };
 
   // ========================================
@@ -218,12 +321,7 @@ const Quiz = () => {
         "POST",
         {
           playerName,
-          technology:
-            selectedQuiz.technology,
-          level: selectedQuiz.level,
-          totalQuestions:
-            selectedQuiz.questions?.length ||
-            0,
+          quizId: selectedQuiz._id,
         },
         token
       );
@@ -231,17 +329,59 @@ const Quiz = () => {
       const newAttemptId =
         data?.result?._id;
 
-      if (!newAttemptId) {
+      const serverQuestions = Array.isArray(
+        data?.result?.questions
+      )
+        ? data.result.questions
+        : null;
+
+      const serverExpiry = data?.result?.expiresAt
+        ? new Date(data.result.expiresAt).getTime()
+        : Date.now() + (Number(selectedQuiz.timeLimit || 30) * 60 * 1000);
+
+      if (
+        !newAttemptId ||
+        !serverQuestions ||
+        serverQuestions.length === 0
+      ) {
         throw new Error(
-          "Attempt ID was not returned"
+          "Attempt was not initialised"
         );
       }
 
       attemptStartedRef.current = true;
 
       setAttemptId(newAttemptId);
+      deadlineRef.current = serverExpiry;
+      setDeadline(serverExpiry);
+      setTimeRemaining(Math.max(0, Math.ceil((serverExpiry - Date.now()) / 1000)));
 
-      return newAttemptId;
+      // Persist the server-authoritative (randomised) question order so a
+      // refresh or reconnect resumes the exact same sequence.
+      const activeQuiz = {
+        ...selectedQuiz,
+        questions: serverQuestions,
+      };
+
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          attemptId: newAttemptId,
+          quiz: activeQuiz,
+          answers: [],
+          currentQuestion: 0,
+          playerName,
+          deadline: serverExpiry,
+          savedAt: new Date().toISOString(),
+        })
+      );
+      setResumeAvailable(true);
+
+      return {
+        attemptId: newAttemptId,
+        questions: serverQuestions,
+        expiresAt: serverExpiry,
+      };
     } catch (err) {
       console.error(
         "START ATTEMPT ERROR:",
@@ -278,10 +418,26 @@ const Quiz = () => {
       attemptId;
 
     if (!currentAttemptId) {
-      currentAttemptId =
+      const createdAttempt =
         await createPendingAttempt(
           quiz
         );
+
+      currentAttemptId =
+        createdAttempt?.attemptId ||
+        null;
+
+      if (createdAttempt?.questions) {
+        setQuiz((prev) =>
+          prev
+            ? {
+                ...prev,
+                questions:
+                  createdAttempt.questions,
+              }
+            : prev
+        );
+      }
     }
 
     if (currentAttemptId) {
@@ -297,6 +453,8 @@ const Quiz = () => {
         currentQuestion,
 
         playerName,
+
+        deadline: deadlineRef.current,
 
         savedAt:
           new Date().toISOString(),
@@ -340,6 +498,8 @@ const Quiz = () => {
           currentQuestion:
             nextQuestion,
           playerName,
+          deadline: deadlineRef.current,
+
           savedAt:
             new Date().toISOString(),
         };
@@ -350,10 +510,6 @@ const Quiz = () => {
         );
       }
     } else {
-      localStorage.removeItem(
-        STORAGE_KEY
-      );
-
       navigate("/result", {
         state: {
           quiz,
@@ -369,7 +525,7 @@ const Quiz = () => {
   // RESUME QUIZ
   // ========================================
 
-  const handleResumeQuiz = () => {
+  const handleResumeQuiz = async () => {
     try {
       const savedAttempt =
         localStorage.getItem(
@@ -397,11 +553,59 @@ const Quiz = () => {
         return;
       }
 
+      let resolvedQuiz = parsed.quiz;
+
+      let savedDeadline = parsed.deadline
+        ? Number(parsed.deadline)
+        : Date.now() + (Number(parsed.quiz.timeLimit || 30) * 60 * 1000);
+
+      // Prefer the server's persisted attempt: it already holds the randomised
+      // question + option order, so refreshing or reconnecting resumes the very
+      // same sequence instead of reshuffling it.
+      try {
+        const token = await getToken();
+
+        const data = await apiRequest(
+          `/results/attempt/${parsed.attemptId}`,
+          "GET",
+          null,
+          token
+        );
+
+        const attempt = data?.attempt;
+
+        if (attempt?.status === "submitted") {
+          localStorage.removeItem(STORAGE_KEY);
+          setResumeAvailable(false);
+          return;
+        }
+
+        if (
+          Array.isArray(attempt?.questions) &&
+          attempt.questions.length > 0
+        ) {
+          resolvedQuiz = {
+            ...parsed.quiz,
+            questions: attempt.questions,
+          };
+        }
+
+        if (attempt?.expiresAt) {
+          savedDeadline = new Date(attempt.expiresAt).getTime();
+        }
+      } catch (err) {
+        // Network issue: fall back to the locally saved (already shuffled) copy.
+        console.warn(
+          "ATTEMPT RESUME FALLBACK:",
+          err
+        );
+      }
+
       setPlayerName(
         parsed.playerName || ""
       );
 
-      setQuiz(parsed.quiz);
+      setQuiz(resolvedQuiz);
 
       setAnswers(
         parsed.answers || []
@@ -414,6 +618,11 @@ const Quiz = () => {
       setAttemptId(
         parsed.attemptId
       );
+
+      deadlineRef.current = savedDeadline;
+      setDeadline(savedDeadline);
+      setTimeRemaining(Math.max(0, Math.ceil((savedDeadline - Date.now()) / 1000)));
+      autoSubmitRef.current = false;
 
       attemptStartedRef.current =
         true;
@@ -810,12 +1019,12 @@ const Quiz = () => {
                           <Clock3 size={16} />
 
                           <span className="text-xs font-medium">
-                            Format
+                            Time Limit
                           </span>
                         </div>
 
                         <p className="mt-1 text-lg font-bold text-slate-900">
-                          MCQ
+                          {item.timeLimit || 30} min
                         </p>
                       </div>
 
@@ -905,10 +1114,16 @@ const Quiz = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-2 self-start rounded-full bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-600 sm:self-auto">
-              <Layers3 size={16} />
+            <div className="flex flex-col items-end gap-2 self-start sm:self-auto">
+              <div className="flex items-center gap-2 rounded-full bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-600">
+                <Layers3 size={16} />
+                {quiz.level}
+              </div>
 
-              {quiz.level}
+              <div className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-extrabold tabular-nums ${timeRemaining <= 60 ? "bg-red-100 text-red-700 animate-pulse" : "bg-emerald-50 text-emerald-700"}`}>
+                <Clock3 size={17} />
+                {timeRemaining !== null ? formatTime(timeRemaining) : formatTime(Number(quiz.timeLimit || 30) * 60)}
+              </div>
             </div>
 
           </div>
@@ -959,8 +1174,13 @@ const Quiz = () => {
             onClick={() => {
               setQuiz(null);
               setAttemptId(null);
-              attemptStartedRef.current =
-                false;
+              setDeadline(null);
+              deadlineRef.current = null;
+              setTimeRemaining(null);
+              autoSubmitRef.current = false;
+              attemptStartedRef.current = false;
+              localStorage.removeItem(STORAGE_KEY);
+              setResumeAvailable(false);
             }}
             className="rounded-xl border border-slate-200 bg-white px-5 py-3 font-semibold text-slate-600 transition hover:bg-slate-100"
           >
@@ -971,6 +1191,7 @@ const Quiz = () => {
             onClick={handleNext}
             disabled={
               !answers[currentQuestion] ||
+              !attemptId ||
               startingAttempt
             }
             className="rounded-xl bg-indigo-600 px-6 py-3 font-semibold text-white shadow-md shadow-indigo-100 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
