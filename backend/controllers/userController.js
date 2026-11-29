@@ -5,6 +5,21 @@ import { getAuth } from "@clerk/express";
 import { Webhook } from "svix";
 import { syncUserFromClerk } from "../middleware/auth.js";
 
+const ACTIVE_USER_WINDOW_MS = 5 * 60 * 1000;
+
+export const getActiveUsersFilter = (now = new Date()) => ({
+  isLoggedIn: true,
+  status: { $ne: "Inactive" },
+  lastActiveDate: {
+    $gte: new Date(now.getTime() - ACTIVE_USER_WINDOW_MS),
+  },
+});
+
+export const getInactiveStudentsFilter = (now = new Date()) => ({
+  role: { $ne: "admin" },
+  $nor: [getActiveUsersFilter(now)],
+});
+
 // ========================================
 // ADMIN DASHBOARD STATS
 // ========================================
@@ -26,18 +41,14 @@ export const getStats = async (req, res) => {
 
     const totalUsers = await User.countDocuments();
 
-    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+    const statsNow = new Date();
+    const activeUsers = await User.countDocuments(
+      getActiveUsersFilter(statsNow)
+    );
 
-    const activeUsers = await User.countDocuments({
-      $or: [
-        { lastActiveDate: { $gte: fiveMinutesAgo } },
-        { status: "Active" },
-      ],
-    });
-
-    const inactiveUsers = await User.countDocuments({
-      status: "Inactive",
-    });
+    const inactiveUsers = await User.countDocuments(
+      getInactiveStudentsFilter(statsNow)
+    );
 
     const pendingUsers = await User.countDocuments({
       eligibilityStatus: "pending",
@@ -209,6 +220,7 @@ export const getDashboardDetails = async (req, res) => {
       return res.json({
         success: true,
         title: "All Users",
+        count: data.length,
         data,
       });
     }
@@ -219,14 +231,7 @@ export const getDashboardDetails = async (req, res) => {
     // =====================================================
 
     if (type === "activeUsers") {
-      const fiveMinutesAgo =
-        new Date(Date.now() - 5 * 60 * 1000);
-
-      const users = await User.find({
-        lastActiveDate: {
-          $gte: fiveMinutesAgo,
-        },
-      })
+      const users = await User.find(getActiveUsersFilter())
         .sort({ lastActiveDate: -1 })
         .lean();
 
@@ -241,6 +246,8 @@ export const getDashboardDetails = async (req, res) => {
 
         eligibilityStatus:
           user.eligibilityStatus || "pending",
+
+        status: user.status || "Active",
 
         isLoggedIn:
           user.isLoggedIn === true,
@@ -252,6 +259,7 @@ export const getDashboardDetails = async (req, res) => {
       return res.json({
         success: true,
         title: "Logged In Users",
+        count: data.length,
         data,
       });
     }
@@ -262,26 +270,7 @@ export const getDashboardDetails = async (req, res) => {
     // =====================================================
 
     if (type === "inactiveUsers") {
-      const fiveMinutesAgo =
-        new Date(Date.now() - 5 * 60 * 1000);
-
-      const users = await User.find({
-        $or: [
-          {
-            lastActiveDate: {
-              $lt: fiveMinutesAgo,
-            },
-          },
-          {
-            lastActiveDate: null,
-          },
-          {
-            lastActiveDate: {
-              $exists: false,
-            },
-          },
-        ],
-      })
+      const users = await User.find(getInactiveStudentsFilter())
         .sort({ lastActiveDate: -1 })
         .lean();
 
@@ -297,6 +286,8 @@ export const getDashboardDetails = async (req, res) => {
         eligibilityStatus:
           user.eligibilityStatus || "pending",
 
+        status: user.status || "Active",
+
         isLoggedIn:
           user.isLoggedIn === true,
 
@@ -307,6 +298,7 @@ export const getDashboardDetails = async (req, res) => {
       return res.json({
         success: true,
         title: "Inactive Students",
+        count: data.length,
         data,
       });
     }
@@ -342,6 +334,10 @@ export const getDashboardDetails = async (req, res) => {
       return res.json({
         success: true,
         title: "Quiz Question Details",
+        count: data.reduce(
+          (total, quiz) => total + quiz.questionCount,
+          0
+        ),
         data,
       });
     }
@@ -433,6 +429,7 @@ export const getDashboardDetails = async (req, res) => {
       return res.json({
         success: true,
         title: "Submitted Quizzes",
+        count: data.length,
         data,
       });
     }
@@ -506,6 +503,7 @@ export const getDashboardDetails = async (req, res) => {
       return res.json({
         success: true,
         title: "Pending Quizzes",
+        count: data.length,
         data,
       });
     }
@@ -552,7 +550,7 @@ export const updateActivity = async (req, res) => {
     }
 
     await User.findOneAndUpdate(
-      { clerkID: userId },
+      { clerkID: userId, status: { $ne: "Inactive" } },
       {
         isLoggedIn: true,
         lastActiveDate: new Date(),
@@ -817,6 +815,40 @@ export const clerkWebhook = async (req, res) => {
       );
 
       console.log(`[Webhook] Verified ${event.type} event processed for user ${id}.`);
+    } else if (event.type === "session.created") {
+      const { user_id: userId } = event.data;
+      if (!userId) {
+        return res.status(400).json({
+          success: false,
+          message: "Webhook session user ID is missing.",
+        });
+      }
+
+      await User.updateOne(
+        { clerkID: userId, status: { $ne: "Inactive" } },
+        {
+          $set: {
+            isLoggedIn: true,
+            lastActiveDate: new Date(),
+          },
+        }
+      );
+    } else if (
+      event.type === "session.ended" ||
+      event.type === "session.removed"
+    ) {
+      const { user_id: userId } = event.data;
+      if (!userId) {
+        return res.status(400).json({
+          success: false,
+          message: "Webhook session user ID is missing.",
+        });
+      }
+
+      await User.updateOne(
+        { clerkID: userId },
+        { $set: { isLoggedIn: false } }
+      );
     } else if (event.type === "user.deleted") {
       const { id } = event.data;
       if (!id) {

@@ -229,9 +229,10 @@ export const toggleUserStatus = async (req, res) => {
       });
     }
 
-    const nextStatus = user.status === "Active" ? "Inactive" : "Active";
+    const nextStatus = user.status === "Inactive" ? "Active" : "Inactive";
 
     user.status = nextStatus;
+    user.isLoggedIn = false;
     await user.save();
 
     return res.json({

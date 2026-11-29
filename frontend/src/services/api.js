@@ -1,4 +1,5 @@
 import { useAuth } from "@clerk/react";
+import { useCallback } from "react";
 
 const IS_LOCAL = window.location.hostname === "localhost";
 const BASE_URL = IS_LOCAL
@@ -49,10 +50,10 @@ export const registerStudent = async (data, token) => {
 export const useApi = () => {
   const { getToken } = useAuth();
 
-  const request = async (endpoint, method = "GET", body = null) => {
+  const request = useCallback(async (endpoint, method = "GET", body = null) => {
     const token = await getToken();
     return apiRequest(endpoint, method, body, token);
-  };
+  }, [getToken]);
 
   return { request };
 };

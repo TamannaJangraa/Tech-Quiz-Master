@@ -1,5 +1,5 @@
 // Dashboard.jsx
-import React, { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useApi } from "../services/api.js";
 
 import {
@@ -119,12 +119,29 @@ const [addingAdmin, setAddingAdmin] = useState(false);
     title: "",
     type: "",
     data: [],
+    count: 0,
   });
+  const detailsModalRef = useRef(detailsModal);
 
   const [loadingStats, setLoadingStats] = useState(true);
 
   const fileInputRef = useRef(null);
   const { request } = useApi();
+  useEffect(() => {
+    detailsModalRef.current = detailsModal;
+  }, [detailsModal]);
+
+  const refreshAdminStats = useCallback(async () => {
+    const stats = await request("/admin/stats");
+    setAdminStats({
+      totalUsers: stats.totalUsers || 0,
+      activeUsers: stats.activeUsers || 0,
+      inactiveUsers: stats.inactiveUsers || 0,
+      totalQuestions: stats.totalQuestions || 0,
+      submittedQuizzes: stats.submittedQuizzes || 0,
+      pendingQuizzes: stats.pendingQuizzes || 0,
+    });
+  }, [request]);
 
   // =========================================================
   // OPEN DASHBOARD DETAILS
@@ -138,17 +155,45 @@ const [addingAdmin, setAddingAdmin] = useState(false);
         title,
         type,
         data: [],
+        count: 0,
       });
 
       const response = await request(
         `/admin/details?type=${encodeURIComponent(type)}`
       );
+      const data = response.data || [];
+      const count =
+        Number.isFinite(response.count)
+          ? response.count
+          : type === "totalQuestions"
+            ? data.reduce(
+                (total, quiz) => total + (Number(quiz.questionCount) || 0),
+                0
+              )
+            : data.length;
+      const statKeyByType = {
+        totalUsers: "totalUsers",
+        activeUsers: "activeUsers",
+        totalQuestions: "totalQuestions",
+        submittedQuizzes: "submittedQuizzes",
+        inactiveUsers: "inactiveUsers",
+        pendingQuizzes: "pendingQuizzes",
+      };
+      const statKey = statKeyByType[type];
+
+      if (statKey) {
+        setAdminStats((prev) => ({
+          ...prev,
+          [statKey]: count,
+        }));
+      }
 
       setDetailsModal({
         open: true,
-        title: response.title || title,
+        title: title || response.title,
         type,
-        data: response.data || [],
+        data,
+        count,
       });
     } catch (err) {
       console.error("Dashboard details error:", err);
@@ -158,6 +203,7 @@ const [addingAdmin, setAddingAdmin] = useState(false);
         title,
         type,
         data: [],
+        count: 0,
       });
     } finally {
       setLoadingDetails(false);
@@ -173,6 +219,7 @@ const [addingAdmin, setAddingAdmin] = useState(false);
       title: "",
       type: "",
       data: [],
+      count: 0,
     });
   };
 
@@ -184,18 +231,49 @@ const [addingAdmin, setAddingAdmin] = useState(false);
 
     const loadStats = async () => {
       try {
-        setLoadingStats(true);
+        await refreshAdminStats();
 
-        const data = await request("/admin/stats");
+        const visibleModal = detailsModalRef.current;
+        if (visibleModal.open && visibleModal.type) {
+          const response = await request(
+            `/admin/details?type=${encodeURIComponent(visibleModal.type)}`
+          );
+          const data = response.data || [];
+          const count = Number.isFinite(response.count)
+            ? response.count
+            : visibleModal.type === "totalQuestions"
+              ? data.reduce(
+                  (total, quiz) =>
+                    total + (Number(quiz.questionCount) || 0),
+                  0
+                )
+              : data.length;
+          const statKeyByType = {
+            totalUsers: "totalUsers",
+            activeUsers: "activeUsers",
+            totalQuestions: "totalQuestions",
+            submittedQuizzes: "submittedQuizzes",
+            inactiveUsers: "inactiveUsers",
+            pendingQuizzes: "pendingQuizzes",
+          };
+          const statKey = statKeyByType[visibleModal.type];
 
-        setAdminStats({
-          totalUsers: data.totalUsers || 0,
-          activeUsers: data.activeUsers || 0,
-          inactiveUsers: data.inactiveUsers || 0,
-          totalQuestions: data.totalQuestions || 0,
-          submittedQuizzes: data.submittedQuizzes || 0,
-          pendingQuizzes: data.pendingQuizzes || 0,
-        });
+          setDetailsModal((prev) =>
+            prev.open && prev.type === visibleModal.type
+              ? {
+                  ...prev,
+                  data,
+                  count,
+                }
+              : prev
+          );
+          if (statKey) {
+            setAdminStats((prev) => ({
+              ...prev,
+              [statKey]: count,
+            }));
+          }
+        }
       } catch (err) {
         console.error("Failed to load admin stats:", err);
       } finally {
@@ -204,7 +282,9 @@ const [addingAdmin, setAddingAdmin] = useState(false);
     };
 
     loadStats();
-  }, []);
+    const statsRefreshTimer = window.setInterval(loadStats, 60_000);
+    return () => window.clearInterval(statsRefreshTimer);
+  }, [refreshAdminStats, request]);
 
   // =========================================================
   // TOAST TIMER
@@ -238,6 +318,12 @@ const [addingAdmin, setAddingAdmin] = useState(false);
         { email: adminEmail.trim() }
       );
 
+      try {
+        await refreshAdminStats();
+      } catch (statsError) {
+        console.error("Failed to refresh dashboard stats:", statsError);
+      }
+
       setToast({
         show: true,
         type: "success",
@@ -260,7 +346,7 @@ const [addingAdmin, setAddingAdmin] = useState(false);
   // =========================================================
   // TOGGLE USER STATUS (Active / Inactive)
   // =========================================================
-  const handleToggleStatus = async (userId, currentStatus) => {
+  const handleToggleStatus = async (userId) => {
     try {
       const result = await request(
         `/admin/user/${userId}/status`,
@@ -271,12 +357,58 @@ const [addingAdmin, setAddingAdmin] = useState(false);
 
       setDetailsModal((prev) => ({
         ...prev,
-        data: prev.data.map((u) =>
-          (u._id || u.id) === userId
-            ? { ...u, status: newStatus }
-            : u
-        ),
+        data: prev.data
+          .map((u) =>
+            (u._id || u.id) === userId
+              ? { ...u, status: newStatus }
+              : u
+          )
+          .filter(
+            (u) =>
+              !(
+                prev.type === "activeUsers" &&
+                newStatus === "Inactive" &&
+                (u._id || u.id) === userId
+              )
+          ),
+        count:
+          prev.type === "activeUsers" && newStatus === "Inactive"
+            ? Math.max(0, prev.count - 1)
+            : prev.count,
       }));
+
+      try {
+        await refreshAdminStats();
+      } catch (statsError) {
+        console.error("Failed to refresh dashboard stats:", statsError);
+      }
+
+      if (
+        detailsModal.type === "activeUsers" ||
+        detailsModal.type === "inactiveUsers"
+      ) {
+        try {
+          const details = await request(
+            `/admin/details?type=${encodeURIComponent(detailsModal.type)}`
+          );
+          const users = details.data || [];
+          const count = Number.isFinite(details.count)
+            ? details.count
+            : users.length;
+
+          setDetailsModal((prev) => ({
+            ...prev,
+            data: users,
+            count,
+          }));
+          setAdminStats((prev) => ({
+            ...prev,
+            [detailsModal.type]: count,
+          }));
+        } catch (detailsError) {
+          console.error("Failed to refresh user details:", detailsError);
+        }
+      }
 
       setToast({
         show: true,
@@ -700,7 +832,7 @@ const [addingAdmin, setAddingAdmin] = useState(false);
                 </h3>
 
                 <p className="mt-2 text-xs text-slate-400">
-                  Registered participants
+                  Registered accounts
                 </p>
               </div>
 
@@ -805,7 +937,7 @@ const [addingAdmin, setAddingAdmin] = useState(false);
                 </h3>
 
                 <p className="mt-2 text-xs font-medium text-emerald-600">
-                  Successfully submitted
+                  Completed quiz attempts
                 </p>
               </div>
 
@@ -1655,13 +1787,15 @@ const [addingAdmin, setAddingAdmin] = useState(false);
 
                   {!loadingDetails && (
                     <p className="text-sm text-slate-500">
-                      {detailsModal.data.length}{" "}
+                      {detailsModal.count}{" "}
                       {detailsModal.type === "totalQuestions"
-                        ? "quizzes"
+                        ? "questions"
                         : detailsModal.type === "submittedQuizzes" ||
                           detailsModal.type === "pendingQuizzes"
                         ? "attempts"
                         : "users"}
+                      {detailsModal.type === "totalQuestions" &&
+                        ` across ${detailsModal.data.length} quizzes`}
                     </p>
                   )}
                 </div>
@@ -1946,7 +2080,7 @@ const [addingAdmin, setAddingAdmin] = useState(false);
                         </th>
 
                         <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">
-                          Status
+                          Account Status
                         </th>
 
                         <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -2021,8 +2155,7 @@ const [addingAdmin, setAddingAdmin] = useState(false);
                                 type="button"
                                 onClick={() =>
                                   handleToggleStatus(
-                                    user._id || user.id,
-                                    user.status
+                                    user._id || user.id
                                   )
                                 }
                                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${

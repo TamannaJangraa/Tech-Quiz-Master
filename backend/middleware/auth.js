@@ -81,6 +81,21 @@ export const protect = async (req, res, next) => {
                 });
             }
             console.log(`[Auth] protect: user ${userId} provisioned (email=${synced.email || "unavailable"}, role=${synced.role}).`);
+        } else if (existing.status === "Inactive") {
+            return res.status(403).json({
+                success: false,
+                message: "Your account has been deactivated.",
+            });
+        } else {
+            await User.updateOne(
+                { clerkID: userId, status: { $ne: "Inactive" } },
+                {
+                    $set: {
+                        isLoggedIn: true,
+                        lastActiveDate: new Date(),
+                    },
+                }
+            );
         }
     } catch (err) {
         console.error("[Auth] protect: user provisioning check failed:", err?.message || err);
