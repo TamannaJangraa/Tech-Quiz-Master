@@ -57,6 +57,11 @@ const Quiz = () => {
 
   const [playerName, setPlayerName] = useState("");
 
+  // Name saved on the student's profile (from registration). Used as a
+  // fallback when Clerk has no usable name, so returning users never have to
+  // retype it.
+  const [profileName, setProfileName] = useState("");
+
   const [nameSubmitted, setNameSubmitted] = useState(false);
 
   const [currentQuestion, setCurrentQuestion] = useState(0);
@@ -170,18 +175,55 @@ const Quiz = () => {
   }, [isSignedIn]);
 
   // ========================================
+  // LOAD PROFILE NAME (fallback when Clerk has none)
+  // ========================================
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
+
+    let cancelled = false;
+
+    const loadProfileName = async () => {
+      try {
+        const token = await getToken();
+
+        const data = await apiRequest(
+          "/users/me",
+          "GET",
+          null,
+          token
+        );
+
+        if (!cancelled && data?.profile?.fullName) {
+          setProfileName(data.profile.fullName);
+        }
+      } catch (err) {
+        console.error("PROFILE NAME ERROR:", err);
+      }
+    };
+
+    loadProfileName();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoaded, isSignedIn, getToken]);
+
+  // ========================================
   // AUTO-FILL PLAYER NAME
   // ========================================
 
-  // Signed-in users already have a name in their Clerk profile, so skip the
-  // name screen for them. It is only kept when Clerk has no usable name, or
-  // when there is a saved attempt to resume (so that option stays reachable).
+  // Signed-in users already have a name (Clerk, or their saved profile), so
+  // skip the name screen for them. It is only kept when no usable name exists,
+  // or when there is a saved attempt to resume (so that option stays reachable).
+  const resolvedName = (clerkName || profileName || "").trim();
+
   useEffect(() => {
     if (!isLoaded || !isSignedIn || nameSubmitted) return;
 
-    if (!clerkName) return;
+    if (!resolvedName) return;
 
-    setPlayerName((prev) => prev || clerkName);
+    setPlayerName((prev) => prev || resolvedName);
 
     let hasSavedAttempt = false;
     try {
@@ -199,7 +241,7 @@ const Quiz = () => {
     if (!hasSavedAttempt) {
       setNameSubmitted(true);
     }
-  }, [isLoaded, isSignedIn, clerkName, nameSubmitted]);
+  }, [isLoaded, isSignedIn, resolvedName, nameSubmitted]);
 
   // ========================================
   // SMART QUIZ TIMER

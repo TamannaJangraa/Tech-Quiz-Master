@@ -592,12 +592,12 @@ export const registerStudent = async (req, res) => {
           fullName,
           email,
           mobileNumber,
-          role: "student",
           eligibilityStatus: "pending",
         },
         {
           upsert: true,
           new: true,
+          setDefaultsOnInsert: true,
           runValidators: true,
         }
       );
@@ -719,6 +719,7 @@ export const clerkWebhook = async (req, res) => {
         success: false,
         message: "Invalid webhook event payload.",
       });
+      
     }
 
     if (event.type === "user.created" || event.type === "user.updated") {

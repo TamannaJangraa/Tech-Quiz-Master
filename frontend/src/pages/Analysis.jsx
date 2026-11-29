@@ -72,10 +72,10 @@ const TrendChart = ({ trend }) => {
 
   return (
     <div className="mt-6">
-      <div className="flex items-end gap-2 overflow-x-auto pb-2">
+      <div className="-mx-1 flex items-end gap-2 overflow-x-auto px-1 pb-2 sm:gap-3">
         {trend.map((point) => {
           const height = Math.max(
-            6,
+            5,
             Math.round((point.percentage / max) * 100)
           );
 
@@ -89,14 +89,14 @@ const TrendChart = ({ trend }) => {
           return (
             <div
               key={point.index}
-              className="flex min-w-[36px] flex-1 flex-col items-center gap-2"
+              className="flex w-11 shrink-0 flex-col items-center gap-2 sm:w-14"
               title={`Attempt #${point.index}: ${point.percentage}% (${point.technology} • ${point.level})`}
             >
               <span className="text-[11px] font-semibold text-slate-500">
                 {point.percentage}%
               </span>
 
-              <div className="flex h-40 w-full items-end rounded-lg bg-slate-50">
+              <div className="flex h-36 w-full items-end overflow-hidden rounded-lg bg-slate-50 sm:h-44">
                 <div
                   className={`w-full rounded-lg bg-gradient-to-t ${barColor} transition-all`}
                   style={{ height: `${height}%` }}
@@ -399,8 +399,16 @@ const Analysis = () => {
             </span>
           </div>
 
-          {trend.length > 1 ? (
-            <TrendChart trend={trend} />
+          {trend.length > 0 ? (
+            <>
+              <TrendChart trend={trend} />
+
+              {trend.length < 2 && (
+                <p className="mt-4 text-center text-xs text-slate-400">
+                  Complete more quizzes to see your progress trend over time.
+                </p>
+              )}
+            </>
           ) : (
             <p className="mt-6 rounded-xl bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
               Complete more quizzes to see your progress trend over time.

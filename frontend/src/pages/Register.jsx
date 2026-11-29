@@ -122,6 +122,24 @@ const Register = () => {
   }, [isLoaded, isSignedIn, getToken, navigate]);
 
   // ========================================
+  // PREFILL FROM CLERK PROFILE
+  // ========================================
+
+  // The signed-in Clerk profile already has the name/email, so populate the
+  // form with it instead of making the user type what we already know.
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
+
+    if (clerkFullName) {
+      setFullName((prev) => prev || clerkFullName);
+    }
+
+    if (clerkEmail) {
+      setEmail((prev) => prev || clerkEmail);
+    }
+  }, [isLoaded, isSignedIn, clerkFullName, clerkEmail]);
+
+  // ========================================
   // SUBMIT
   // ========================================
 
