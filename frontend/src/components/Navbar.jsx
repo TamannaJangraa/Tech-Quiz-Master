@@ -12,39 +12,54 @@ import {
   Menu,
   X,
   ShieldCheck,
+  GraduationCap,
 } from "lucide-react";
-
-const ADMIN_USER_ID = "user_3GzMxeTh7XrwPpPOEL0ybOpvvYN";
-
-// Production Admin URL
-const ADMIN_URL = "https://tech-quiz-master-admin.vercel.app";
+import { useApi } from "../services/api.js";
 
 const Navbar = () => {
-  const { isSignedIn, user, isLoaded } = useUser();
+  const { isSignedIn, isLoaded } = useUser();
   const navigate = useNavigate();
   const location = useLocation();
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
 
-  const isAdmin = isLoaded && isSignedIn && user?.id === ADMIN_USER_ID;
+  const { request } = useApi();
 
-  const handleAdminRedirect = () => {
-    setMobileOpen(false);
+  // The admin role is verified against the backend (MongoDB), never hardcoded
+  // on the client. The backend stays the single source of truth for admin
+  // access — the navbar only mirrors the result to render the switcher.
+  useEffect(() => {
+    let active = true;
 
-    // Local development
-    if (window.location.hostname === "localhost") {
-      const currentPort = window.location.port;
-
-      if (currentPort === "5173") {
-        window.location.href = "http://localhost:5174/";
-      } else {
-        window.location.href = "http://localhost:5173/";
+    const verifyAdmin = async () => {
+      if (!isLoaded || !isSignedIn) {
+        if (active) setIsAdmin(false);
+        return;
       }
-    }
-    // Vercel production
-    else {
-      window.location.href = ADMIN_URL;
-    }
+
+      try {
+        const data = await request("/users/me");
+        if (active) setIsAdmin(data?.profile?.role === "admin");
+      } catch {
+        if (active) setIsAdmin(false);
+      }
+    };
+
+    verifyAdmin();
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoaded, isSignedIn]);
+
+  const inAdminPanel = location.pathname.startsWith("/admin");
+
+  // A single switcher moves an admin between the student site and the panel.
+  const handlePanelSwitch = () => {
+    setMobileOpen(false);
+    navigate(inAdminPanel ? "/" : "/admin");
   };
 
   const isActive = (path) => location.pathname === path;
@@ -162,13 +177,27 @@ const Navbar = () => {
             </button>
           )}
 
-          {/* Admin Panel */}
+          {/* Single Panel Switcher (admins only) */}
           {isAdmin && (
             <button
-              onClick={handleAdminRedirect}
-              className="ml-1 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-200 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-indigo-300 sm:px-5"
+              onClick={handlePanelSwitch}
+              className={
+                inAdminPanel
+                  ? "ml-1 inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2.5 text-sm font-semibold text-indigo-600 transition-all duration-200 hover:border-indigo-400 hover:bg-indigo-50 sm:px-5"
+                  : "ml-1 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-200 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-indigo-300 sm:px-5"
+              }
             >
-              Admin Panel
+              {inAdminPanel ? (
+                <>
+                  <GraduationCap size={18} />
+                  <span>Student View</span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck size={18} />
+                  <span>Admin Panel</span>
+                </>
+              )}
             </button>
           )}
 
@@ -271,14 +300,27 @@ const Navbar = () => {
                 </button>
               )}
 
-              {/* Admin Panel (admins only) */}
+              {/* Single Panel Switcher (admins only) */}
               {isAdmin && (
                 <button
-                  onClick={handleAdminRedirect}
-                  className="flex w-full items-center gap-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-3.5 text-left text-sm font-semibold text-white shadow-md shadow-indigo-200"
+                  onClick={handlePanelSwitch}
+                  className={`flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-left text-sm font-semibold ${
+                    inAdminPanel
+                      ? "border border-indigo-200 bg-white text-indigo-600"
+                      : "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-200"
+                  }`}
                 >
-                  <ShieldCheck size={19} />
-                  Admin Panel
+                  {inAdminPanel ? (
+                    <>
+                      <GraduationCap size={19} />
+                      Student View
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={19} />
+                      Admin Panel
+                    </>
+                  )}
                 </button>
               )}
 

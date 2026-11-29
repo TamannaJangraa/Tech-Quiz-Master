@@ -1,5 +1,5 @@
-import React from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useState } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
 import { useUser, SignInButton } from "@clerk/react";
 import {
   ArrowRight,
@@ -7,12 +7,20 @@ import {
   Clock3,
   Trophy,
   CheckCircle2,
+  ShieldAlert,
+  X,
 } from "lucide-react";
 import Navbar from "../components/Navbar";
 
 const Home = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { isLoaded, isSignedIn } = useUser();
+
+  // Shown when AdminRoute redirects a signed-in non-admin here.
+  const [showUnauthorized, setShowUnauthorized] = useState(
+    Boolean(location.state?.unauthorized)
+  );
 
   const handleStartQuiz = () => {
     if (!isLoaded || !isSignedIn) return;
@@ -22,6 +30,27 @@ const Home = () => {
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />
+
+      {showUnauthorized && (
+        <div className="mx-auto max-w-5xl px-5 pt-6 sm:px-8">
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+            <ShieldAlert size={18} className="mt-0.5 shrink-0" />
+
+            <span className="flex-1">
+              You don&apos;t have permission to access the Admin Panel.
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setShowUnauthorized(false)}
+              aria-label="Dismiss"
+              className="rounded-lg p-1 transition hover:bg-amber-100"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ================= HERO ================= */}
       <main>

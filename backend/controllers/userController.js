@@ -166,6 +166,8 @@ export const getDashboardDetails = async (req, res) => {
         eligibilityStatus:
           user.eligibilityStatus || "pending",
 
+        status: user.status || "Active",
+
         isLoggedIn:
           user.isLoggedIn === true,
 

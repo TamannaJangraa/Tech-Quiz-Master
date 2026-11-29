@@ -1,3 +1,5 @@
+import { useAuth } from "@clerk/react";
+
 const IS_LOCAL = window.location.hostname === "localhost";
 const BASE_URL = IS_LOCAL
   ? "http://localhost:8080/api"
@@ -29,7 +31,11 @@ export const apiRequest = async (
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
 
-    throw new Error(errorData.message || "Something went wrong");
+    const error = new Error(errorData.message || "Something went wrong");
+    error.code = errorData.code;
+    error.status = response.status;
+
+    throw error;
   }
 
   return response.json();
@@ -37,4 +43,16 @@ export const apiRequest = async (
 
 export const registerStudent = async (data, token) => {
   return apiRequest("/users/register", "POST", data, token);
+};
+
+// Authenticated request helper (used by the integrated admin panel).
+export const useApi = () => {
+  const { getToken } = useAuth();
+
+  const request = async (endpoint, method = "GET", body = null) => {
+    const token = await getToken();
+    return apiRequest(endpoint, method, body, token);
+  };
+
+  return { request };
 };
