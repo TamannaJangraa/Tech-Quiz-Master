@@ -3,6 +3,7 @@ import Quiz from "../model/Quiz.js";
 import Result from "../model/Result.js";
 import { getAuth } from "@clerk/express";
 import { Webhook } from "svix";
+import { syncUserFromClerk } from "../middleware/auth.js";
 
 // ========================================
 // ADMIN DASHBOARD STATS
@@ -154,12 +155,42 @@ export const getDashboardDetails = async (req, res) => {
         .sort({ createdAt: -1 })
         .lean();
 
+      const missingNames = users
+        .filter((user) => !user.fullName && !user.username)
+        .map((user) => user.clerkID)
+        .filter(Boolean);
+      const attemptNames = missingNames.length
+        ? await Result.aggregate([
+            { $match: { userId: { $in: missingNames } } },
+            { $sort: { createdAt: -1 } },
+            {
+              $group: {
+                _id: "$userId",
+                playerName: { $first: "$playerName" },
+              },
+            },
+          ])
+        : [];
+      const attemptNameByUserId = new Map(
+        attemptNames.map((attempt) => [attempt._id, attempt.playerName])
+      );
+
       const data = users.map((user) => ({
         _id: user._id,
 
-        fullName: user.fullName || "N/A",
+        clerkID: user.clerkID,
+
+        fullName:
+          user.fullName ||
+          user.username ||
+          attemptNameByUserId.get(user.clerkID) ||
+          "N/A",
 
         email: user.email || "N/A",
+
+        username: user.username || "",
+
+        profileImageUrl: user.profileImageUrl || "",
 
         role: user.role || "student",
 
@@ -365,6 +396,8 @@ export const getDashboardDetails = async (req, res) => {
 
         fullName:
           result.student?.fullName ||
+          result.student?.username ||
+          result.playerName ||
           "Unknown Student",
 
         email:
@@ -445,6 +478,8 @@ export const getDashboardDetails = async (req, res) => {
 
         fullName:
           result.student?.fullName ||
+          result.student?.username ||
+          result.playerName ||
           "Unknown Student",
 
         email:
@@ -558,21 +593,18 @@ export const registerStudent = async (req, res) => {
       });
     }
 
-    const {
-      fullName,
-      email,
-      mobileNumber,
-    } = req.body;
+    const { fullName, mobileNumber } = req.body;
 
     if (
-      !fullName ||
-      !email ||
-      !mobileNumber
+      typeof fullName !== "string" ||
+      !fullName.trim() ||
+      typeof mobileNumber !== "string" ||
+      !mobileNumber.trim()
     ) {
       return res.status(400).json({
         success: false,
         message:
-          "Full Name, Email, and Mobile Number are required",
+          "Full Name and Mobile Number are required",
       });
     }
 
@@ -586,23 +618,32 @@ export const registerStudent = async (req, res) => {
       });
     }
 
-    const result =
-      await User.findOneAndUpdate(
-        { clerkID: userId },
-        {
-          clerkID: userId,
-          fullName,
-          email,
+    const user = await syncUserFromClerk(userId);
+    if (!user) {
+      return res.status(503).json({
+        success: false,
+        message: "Unable to verify your account details. Please retry.",
+      });
+    }
+
+    if (!user.email) {
+      return res.status(400).json({
+        success: false,
+        message: "Add an email address to your Clerk account before registering.",
+      });
+    }
+
+    const result = await User.findOneAndUpdate(
+      { clerkID: userId },
+      {
+        $set: {
+          fullName: fullName.trim(),
           mobileNumber,
           eligibilityStatus: "pending",
         },
-        {
-          upsert: true,
-          new: true,
-          setDefaultsOnInsert: true,
-          runValidators: true,
-        }
-      );
+      },
+      { new: true, runValidators: true }
+    );
 
     return res.json({
       success: true,
@@ -641,7 +682,15 @@ export const getMyProfile = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ clerkID: userId }).lean();
+    // Refresh the existing local profile too, so Clerk changes and legacy
+    // rows missing identity fields are repaired on the next authenticated read.
+    const user = await syncUserFromClerk(userId);
+    if (!user) {
+      return res.status(503).json({
+        success: false,
+        message: "Unable to load the authenticated user profile. Please retry.",
+      });
+    }
 
     // A student is "registered" once they have submitted the registration
     // form, which is the only place a mobile number is stored.
@@ -658,6 +707,8 @@ export const getMyProfile = async (req, res) => {
         ? {
             fullName: user.fullName || "",
             email: user.email || "",
+            username: user.username || "",
+            profileImageUrl: user.profileImageUrl || "",
             mobileNumber: user.mobileNumber || "",
             role: user.role || "student",
             eligibilityStatus:
@@ -725,7 +776,14 @@ export const clerkWebhook = async (req, res) => {
     }
 
     if (event.type === "user.created" || event.type === "user.updated") {
-      const { id, email_addresses = [], first_name, last_name } = event.data;
+      const {
+        id,
+        email_addresses = [],
+        first_name,
+        last_name,
+        username,
+        image_url,
+      } = event.data;
       if (!id) {
         return res.status(400).json({
           success: false,
@@ -737,15 +795,17 @@ export const clerkWebhook = async (req, res) => {
         (email) => email.id === event.data.primary_email_address_id
       ) || email_addresses[0];
       const primaryEmail = primaryEmailRecord?.email_address || "";
+      const fullName = `${first_name || ""} ${last_name || ""}`.trim();
+      const profileUpdates = { clerkID: id };
+      if (primaryEmail) profileUpdates.email = primaryEmail;
+      if (fullName) profileUpdates.fullName = fullName;
+      if (username) profileUpdates.username = username;
+      if (image_url) profileUpdates.profileImageUrl = image_url;
 
       await User.findOneAndUpdate(
         { clerkID: id },
         {
-          $set: {
-            clerkID: id,
-            email: primaryEmail,
-            fullName: `${first_name || ""} ${last_name || ""}`.trim(),
-          },
+          $set: profileUpdates,
           $setOnInsert: {
             role: "student",
             isLoggedIn: false,

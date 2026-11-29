@@ -1,6 +1,8 @@
 import { getAuth } from "@clerk/express";
 import Quiz from "../model/Quiz.js";
 import User from "../model/user.js";
+import Result from "../model/Result.js";
+import { syncUserFromClerk } from "../middleware/auth.js";
 
 export const uploadQuiz = async (req, res) => {
   try {
@@ -300,6 +302,80 @@ export const promoteUserToAdmin = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to promote user to admin",
+    });
+  }
+};
+
+// ========================================
+// RECONCILE ORPHAN USERS (ADMIN)
+// ========================================
+//
+// Safely backfills User documents for any Result.userId (Clerk ID) that has no
+// matching User record. This repairs historical "Unknown Student" / "N/A" rows
+// caused by users who started a quiz before any user record was provisioned.
+// It never deletes or modifies quiz attempts.
+export const reconcileOrphanUsers = async (req, res) => {
+  try {
+    // All distinct Clerk userIds that have at least one quiz attempt.
+    const distinctUserIds = (await Result.distinct("userId")).filter(
+      (id) => typeof id === "string" && id.startsWith("user_")
+    );
+
+    if (!distinctUserIds.length) {
+      return res.json({
+        success: true,
+        message: "No quiz attempts found.",
+        orphans: 0,
+        provisioned: 0,
+        failed: 0,
+        users: [],
+      });
+    }
+
+    // Existing User clerkIDs — used to find which Result userIds are orphans.
+    const existingUsers = await User.find({ clerkID: { $in: distinctUserIds } })
+      .select("clerkID")
+      .lean();
+    const existingClerkIds = new Set(existingUsers.map((u) => u.clerkID));
+
+    const orphanIds = distinctUserIds.filter((id) => !existingClerkIds.has(id));
+
+    const provisioned = [];
+    const failed = [];
+
+    for (const clerkId of orphanIds) {
+      try {
+        const user = await syncUserFromClerk(clerkId);
+        if (user) {
+          provisioned.push({
+            clerkID: user.clerkID,
+            email: user.email,
+            fullName: user.fullName,
+            username: user.username,
+            role: user.role,
+          });
+        } else {
+          failed.push({ clerkID: clerkId, reason: "Clerk sync returned null" });
+        }
+      } catch (err) {
+        failed.push({ clerkID: clerkId, reason: err?.message || String(err) });
+      }
+    }
+
+    return res.json({
+      success: true,
+      message: `Reconciliation complete: ${provisioned.length} provisioned, ${failed.length} failed.`,
+      orphans: orphanIds.length,
+      provisioned: provisioned.length,
+      failed: failed.length,
+      users: provisioned,
+      failedUsers: failed,
+    });
+  } catch (err) {
+    console.error("Reconcile orphan users error:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to reconcile orphan users",
     });
   }
 };

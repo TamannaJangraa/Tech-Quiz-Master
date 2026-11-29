@@ -9,8 +9,18 @@ const userSchema = new mongoose.Schema(
     },
     email: { 
       type: String, 
-      required: true,
+      default: "",
       set: (v) => (v ? v.toLowerCase().trim() : v),
+    },
+    username: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    profileImageUrl: {
+      type: String,
+      default: "",
+      trim: true,
     },
     fullName: { 
       type: String 

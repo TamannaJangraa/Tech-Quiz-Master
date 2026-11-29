@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { Navigate } from "react-router-dom";
-import { useAuth, useUser } from "@clerk/react";
-import { apiRequest } from "../services/api.js";
+import { useUser } from "@clerk/react";
+import { useIsAdmin } from "../hooks/useIsAdmin.js";
 
 /**
  * Route guard for every /admin/* route.
@@ -12,42 +12,7 @@ import { apiRequest } from "../services/api.js";
  */
 const AdminRoute = ({ children }) => {
   const { isLoaded, isSignedIn } = useUser();
-  const { getToken } = useAuth();
-
-  const [checking, setChecking] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-
-    const verify = async () => {
-      // Clerk has not resolved yet, or the visitor is signed out.
-      if (!isLoaded || !isSignedIn) {
-        if (active) setChecking(false);
-        return;
-      }
-
-      try {
-        const token = await getToken();
-        const data = await apiRequest("/users/me", "GET", null, token);
-
-        if (active) {
-          setIsAdmin(data?.profile?.role === "admin");
-        }
-      } catch (err) {
-        if (active) setIsAdmin(false);
-      } finally {
-        if (active) setChecking(false);
-      }
-    };
-
-    verify();
-
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, isSignedIn]);
+  const { isAdmin, checking } = useIsAdmin();
 
   // Loading state while Clerk resolves and the backend role check runs.
   if (!isLoaded || (isSignedIn && checking)) {

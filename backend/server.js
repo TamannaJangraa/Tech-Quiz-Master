@@ -40,6 +40,15 @@ const ensureDBConnection = async (req, res, next) => {
     console.log(`DB: Middleware triggered - state=${currentState}, path=${req.path}`);
 
     await connectDB();
+
+    // Mongoose connection state can lag by a tick after connect resolves.
+    // Poll briefly (up to ~1.5s) instead of failing on the first check.
+    let polls = 0;
+    while (mongoose.connection.readyState !== 1 && polls < 10) {
+      await new Promise((r) => setTimeout(r, 150));
+      polls += 1;
+    }
+
     if (mongoose.connection.readyState !== 1) {
       throw new Error(`DB connect succeeded but state is still ${mongoose.connection.readyState}`);
     }

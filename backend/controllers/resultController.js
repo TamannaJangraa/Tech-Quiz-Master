@@ -1,5 +1,6 @@
 import Result from "../model/Result.js";
 import Quiz from "../model/Quiz.js";
+import User from "../model/user.js";
 import mongoose from "mongoose";
 import { randomInt } from "crypto";
 import { getAuth } from "@clerk/express";
@@ -66,6 +67,31 @@ export const startQuizAttempt = async (req, res) => {
       return res.status(400).json({ success: false, message: "This quiz has no questions" });
     }
 
+    const canonicalPlayerName = playerName.trim().slice(0, 80);
+    const userExists = await User.exists({ clerkID: userId });
+    if (!userExists) {
+      return res.status(503).json({
+        success: false,
+        message: "Your account profile is not ready. Please retry before starting the quiz.",
+      });
+    }
+
+    // The authenticated account already exists because `protect` provisioned
+    // it. Use the required quiz name only to fill a missing name; never create
+    // a user from a submitted playerName or overwrite a saved profile name.
+    await User.updateOne(
+      {
+        clerkID: userId,
+        $or: [
+          { fullName: { $exists: false } },
+          { fullName: null },
+          { fullName: "" },
+          { fullName: /^\s*$/ },
+        ],
+      },
+      { $set: { fullName: canonicalPlayerName } }
+    );
+
     const startDate = new Date();
     const durationSeconds = Math.max(60, Number(quiz.timeLimit) * 60);
     const expiresAt = new Date(startDate.getTime() + durationSeconds * 1000);
@@ -76,7 +102,7 @@ export const startQuizAttempt = async (req, res) => {
     const result = await Result.create({
       userId,
       quizId: quiz._id,
-      playerName: playerName.trim().slice(0, 80),
+      playerName: canonicalPlayerName,
       technology: quiz.technology,
       level: quiz.level,
       totalQuestions: questionSnapshot.length,

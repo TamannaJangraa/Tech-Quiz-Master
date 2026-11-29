@@ -12,44 +12,84 @@ const isAdminEmail = (email) => {
     return ADMIN_EMAILS.includes(email.trim().toLowerCase());
 };
 
-const syncUserFromClerk = async (clerkUserId) => {
+export const syncUserFromClerk = async (clerkUserId) => {
+    const clerkUser = await clerkClient.users.getUser(clerkUserId);
+    if (!clerkUser) return null;
+
+    const primaryEmail = clerkUser.emailAddresses?.find(
+        (email) => email.id === clerkUser.primaryEmailAddressId
+    )?.emailAddress || clerkUser.emailAddresses?.[0]?.emailAddress || "";
+    const fullName = `${clerkUser.firstName || ""} ${clerkUser.lastName || ""}`.trim();
+    const updates = {
+        isLoggedIn: true,
+        lastActiveDate: new Date(),
+    };
+
+    if (primaryEmail) updates.email = primaryEmail;
+    if (fullName) updates.fullName = fullName;
+    if (clerkUser.username) updates.username = clerkUser.username;
+    if (clerkUser.imageUrl) updates.profileImageUrl = clerkUser.imageUrl;
+
+    const update = {
+        $set: updates,
+        $setOnInsert: {
+            clerkID: clerkUserId,
+            role: isAdminEmail(primaryEmail) ? "admin" : "student",
+        },
+    };
+
     try {
-        const clerkUser = await clerkClient.users.getUser(clerkUserId);
-        if (!clerkUser) return null;
-
-        const primaryEmail = clerkUser.emailAddresses?.find(
-            (e) => e.id === clerkUser.primaryEmailAddressId
-        )?.emailAddress || "";
-
-        const role = isAdminEmail(primaryEmail) ? "admin" : "student";
-
-        console.log(`[Auth] Syncing user ${clerkUserId}: email="${primaryEmail}", role="${role}"`);
-
-        const user = await User.findOneAndUpdate(
+        return await User.findOneAndUpdate(
             { clerkID: clerkUserId },
+            update,
             {
-                clerkID: clerkUserId,
-                email: primaryEmail,
-                fullName: `${clerkUser.firstName || ""} ${clerkUser.lastName || ""}`.trim(),
-                role: role,
-                isLoggedIn: true,
-                status: "Active",
-                eligibilityStatus: "approved",
-            },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
+                upsert: true,
+                returnDocument: "after",
+                setDefaultsOnInsert: true,
+                runValidators: true,
+            }
         );
-        return user;
     } catch (err) {
-        console.error("Error syncing user from Clerk:", err.message || err);
-        return null;
+        // A simultaneous first request can win the unique clerkID insert.
+        // Retry as an update so both requests converge on the same record.
+        if (err?.code !== 11000) throw err;
+        return User.findOneAndUpdate(
+            { clerkID: clerkUserId },
+            { $set: updates },
+            { returnDocument: "after", runValidators: true }
+        );
     }
 };
 
-export const protect = (req, res, next) => {
+export const protect = async (req, res, next) => {
     const { userId } = getAuth(req);
     if (!userId) {
         return res.status(401).json({ success: false, message: "Unauthorized: No user ID" });
     }
+
+    // Provision before continuing so result creation can never race ahead of
+    // the authenticated user's MongoDB record.
+    try {
+        const existing = await User.findOne({ clerkID: userId }).lean();
+        if (!existing) {
+            console.log(`[Auth] protect: user ${userId} not in DB, syncing from Clerk...`);
+            const synced = await syncUserFromClerk(userId);
+            if (!synced) {
+                return res.status(503).json({
+                    success: false,
+                    message: "Unable to provision the authenticated user. Please retry.",
+                });
+            }
+            console.log(`[Auth] protect: user ${userId} provisioned (email=${synced.email || "unavailable"}, role=${synced.role}).`);
+        }
+    } catch (err) {
+        console.error("[Auth] protect: user provisioning check failed:", err?.message || err);
+        return res.status(503).json({
+            success: false,
+            message: "Unable to provision the authenticated user. Please retry.",
+        });
+    }
+
     next();
 };
 

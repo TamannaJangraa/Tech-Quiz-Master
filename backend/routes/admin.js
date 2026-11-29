@@ -13,6 +13,7 @@ import {
   updateQuiz,
   toggleUserStatus,
   promoteUserToAdmin,
+  reconcileOrphanUsers,
 } from "../controllers/adminController.js";
 
 import { generateQuiz } from "../controllers/aiController.js";
@@ -98,6 +99,18 @@ router.post(
   protect,
   isAdmin,
   promoteUserToAdmin
+);
+
+// ========================================
+// RECONCILE ORPHAN USERS (ADMIN)
+// Backfills User records for quiz attempts whose userId has no matching User.
+// ========================================
+
+router.post(
+  "/reconcile-users",
+  protect,
+  isAdmin,
+  reconcileOrphanUsers
 );
 
 // ========================================

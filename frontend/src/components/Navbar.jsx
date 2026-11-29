@@ -14,7 +14,7 @@ import {
   ShieldCheck,
   GraduationCap,
 } from "lucide-react";
-import { useApi } from "../services/api.js";
+import { useIsAdmin } from "../hooks/useIsAdmin.js";
 
 const Navbar = () => {
   const { isSignedIn, isLoaded } = useUser();
@@ -22,39 +22,17 @@ const Navbar = () => {
   const location = useLocation();
 
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-
-  const { request } = useApi();
 
   // The admin role is verified against the backend (MongoDB), never hardcoded
-  // on the client. The backend stays the single source of truth for admin
-  // access — the navbar only mirrors the result to render the switcher.
-  useEffect(() => {
-    let active = true;
+  // on the client. The backend stays the single source of truth — the navbar
+  // only mirrors the result to render the switcher.
+  const { isAdmin } = useIsAdmin();
 
-    const verifyAdmin = async () => {
-      if (!isLoaded || !isSignedIn) {
-        if (active) setIsAdmin(false);
-        return;
-      }
-
-      try {
-        const data = await request("/users/me");
-        if (active) setIsAdmin(data?.profile?.role === "admin");
-      } catch {
-        if (active) setIsAdmin(false);
-      }
-    };
-
-    verifyAdmin();
-
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, isSignedIn]);
-
+  // If the user is already inside /admin/*, AdminRoute has already authorized
+  // them server-side, so the switcher can show even while the role check is
+  // still resolving (avoids hiding it during a transient 500 on /users/me).
   const inAdminPanel = location.pathname.startsWith("/admin");
+  const showSwitcher = (isLoaded && isSignedIn && isAdmin) || inAdminPanel;
 
   // A single switcher moves an admin between the student site and the panel.
   const handlePanelSwitch = () => {
@@ -178,7 +156,7 @@ const Navbar = () => {
           )}
 
           {/* Single Panel Switcher (admins only) */}
-          {isAdmin && (
+          {showSwitcher && (
             <button
               onClick={handlePanelSwitch}
               className={
@@ -301,7 +279,7 @@ const Navbar = () => {
               )}
 
               {/* Single Panel Switcher (admins only) */}
-              {isAdmin && (
+              {showSwitcher && (
                 <button
                   onClick={handlePanelSwitch}
                   className={`flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-left text-sm font-semibold ${

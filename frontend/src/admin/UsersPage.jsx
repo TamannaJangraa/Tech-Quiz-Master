@@ -44,6 +44,7 @@ const UsersPage = () => {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState(null);
+  const [reconciling, setReconciling] = useState(false);
   const [toast, setToast] = useState(null);
 
   const showToast = (message, kind = "success") => {
@@ -70,6 +71,24 @@ const UsersPage = () => {
     document.title = "Users | Tech Quiz Admin";
     loadUsers();
   }, []);
+
+  // Backfills User records for any quiz attempt whose userId has no matching
+  // User. Safe: never deletes or modifies quiz attempts.
+  const reconcileUsers = async () => {
+    try {
+      setReconciling(true);
+      const result = await request("/admin/reconcile-users", "POST");
+      showToast(
+        result.message ||
+          `Reconciled: ${result.provisioned || 0} provisioned, ${result.failed || 0} failed`
+      );
+      await loadUsers();
+    } catch (err) {
+      showToast(err.message || "Reconciliation failed", "error");
+    } finally {
+      setReconciling(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -153,14 +172,29 @@ const UsersPage = () => {
               </p>
             </div>
 
-            <button
-              onClick={loadUsers}
-              disabled={loading}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-600 disabled:opacity-60"
-            >
-              <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
-              Refresh
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={reconcileUsers}
+                disabled={reconciling}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-100 disabled:opacity-60"
+                title="Backfill User records for quiz attempts whose user is missing"
+              >
+                <RefreshCw
+                  size={17}
+                  className={reconciling ? "animate-spin" : ""}
+                />
+                Reconcile Users
+              </button>
+
+              <button
+                onClick={loadUsers}
+                disabled={loading}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-600 disabled:opacity-60"
+              >
+                <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
+                Refresh
+              </button>
+            </div>
           </div>
         </section>
 

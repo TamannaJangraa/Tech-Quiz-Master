@@ -40,15 +40,11 @@ const Quiz = () => {
 
   const navigate = useNavigate();
 
-  // Prefer the name from the authenticated Clerk profile so returning users
-  // never have to type it again. Falls back to the email handle if needed.
+  // Only treat an actual profile name as a full name. If Clerk has no name,
+  // ask the signed-in user instead of silently using an email handle.
   const clerkName = (
     user?.fullName ||
-    `${user?.firstName || ""} ${user?.lastName || ""}`.trim() ||
-    user?.username ||
-    (user?.emailAddresses?.find(
-      (e) => e.id === user.primaryEmailAddressId
-    )?.emailAddress || "").split("@")[0]
+    `${user?.firstName || ""} ${user?.lastName || ""}`.trim()
   ).trim();
 
   const [quizzes, setQuizzes] = useState([]);
