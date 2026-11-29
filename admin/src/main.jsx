@@ -8,6 +8,9 @@ createRoot(document.getElementById('root')).render(
   <BrowserRouter>
     <ClerkProvider
       publishableKey={import.meta.env.VITE_CLERK_PUBLISHABLE_KEY}
+      afterSignOutUrl="/"
+      signInFallbackRedirectUrl="/dashboard"
+      signUpFallbackRedirectUrl="/dashboard"
     >
       <App />
     </ClerkProvider>
