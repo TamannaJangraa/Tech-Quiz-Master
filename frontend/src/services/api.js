@@ -46,6 +46,25 @@ export const registerStudent = async (data, token) => {
   return apiRequest("/users/register", "POST", data, token);
 };
 
+// Downloads a binary file (e.g. an Excel export) and returns its blob plus the
+// server-provided filename, so callers can trigger a browser download.
+export const apiDownload = async (endpoint, token) => {
+  const response = await fetch(`${BASE_URL}${endpoint}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.message || "Download failed");
+  }
+
+  const blob = await response.blob();
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+
+  return { blob, filename: match ? match[1] : "results.xlsx" };
+};
+
 // Authenticated request helper (used by the integrated admin panel).
 export const useApi = () => {
   const { getToken } = useAuth();

@@ -88,6 +88,21 @@ const [addingAdmin, setAddingAdmin] = useState(false);
   const [level, setLevel] = useState("Basic");
   const [timeLimit, setTimeLimit] = useState(30);
   const [questions, setQuestions] = useState([]);
+
+  // Anti-cheating + result declaration settings (optional, safe defaults).
+  const [settings, setSettings] = useState({
+    antiCheating: {
+      enabled: false,
+      maxViolations: 3,
+      warningEnabled: true,
+      autoSubmitOnLimit: true,
+      fullscreenRequired: false,
+    },
+    resultVisibility: {
+      mode: "instant",
+      declarationAt: "",
+    },
+  });
   const [isDragging, setIsDragging] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [validationErrors, setValidationErrors] = useState({});
@@ -425,6 +440,23 @@ const [addingAdmin, setAddingAdmin] = useState(false);
   };
 
   // =========================================================
+  // QUIZ SETTINGS HELPERS
+  // =========================================================
+  const updateAntiCheating = (field, value) => {
+    setSettings((prev) => ({
+      ...prev,
+      antiCheating: { ...prev.antiCheating, [field]: value },
+    }));
+  };
+
+  const updateResultVisibility = (field, value) => {
+    setSettings((prev) => ({
+      ...prev,
+      resultVisibility: { ...prev.resultVisibility, [field]: value },
+    }));
+  };
+
+  // =========================================================
   // VALIDATE FORM
   // =========================================================
   const validateForm = () => {
@@ -444,6 +476,14 @@ const [addingAdmin, setAddingAdmin] = useState(false);
 
     if (questions.length === 0) {
       errors.questions = "Please upload a CSV file with questions";
+    }
+
+    if (
+      settings.resultVisibility.mode === "scheduled" &&
+      !settings.resultVisibility.declarationAt
+    ) {
+      errors.declarationAt =
+        "Please choose when results should be declared";
     }
 
     setValidationErrors(errors);
@@ -704,6 +744,16 @@ const [addingAdmin, setAddingAdmin] = useState(false);
         timeLimit: parseInt(timeLimit, 10),
         questions,
         totalQuestions: questions.length,
+        settings: {
+          antiCheating: settings.antiCheating,
+          resultVisibility: {
+            mode: settings.resultVisibility.mode,
+            declarationAt:
+              settings.resultVisibility.mode === "scheduled"
+                ? settings.resultVisibility.declarationAt
+                : null,
+          },
+        },
       };
 
       await request("/admin/upload-quiz", "POST", payload);
@@ -734,6 +784,19 @@ const [addingAdmin, setAddingAdmin] = useState(false);
     setLevel("Basic");
     setTimeLimit(30);
     setQuestions([]);
+    setSettings({
+      antiCheating: {
+        enabled: false,
+        maxViolations: 3,
+        warningEnabled: true,
+        autoSubmitOnLimit: true,
+        fullscreenRequired: false,
+      },
+      resultVisibility: {
+        mode: "instant",
+        declarationAt: "",
+      },
+    });
     setShowPreview(false);
     setValidationErrors({});
     setCsvFileName("");
@@ -1462,11 +1525,211 @@ const [addingAdmin, setAddingAdmin] = useState(false);
                   </div>
                 )}
 
-                {/* STEP 3 */}
+                {/* STEP 3 · MONITORING & RESULT DECLARATION */}
                 <div>
                   <div className="mb-4 flex items-center gap-3">
                     <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
                       3
+                    </span>
+
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-800">
+                        Monitoring & Result Declaration
+                      </h3>
+
+                      <p className="text-xs text-slate-400">
+                        Optional. Leave as-is for a standard quiz.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* ANTI-CHEATING */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                    <label className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={settings.antiCheating.enabled}
+                        onChange={(e) =>
+                          updateAntiCheating("enabled", e.target.checked)
+                        }
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+
+                      <span>
+                        <span className="block text-sm font-bold text-slate-800">
+                          Enable Anti-Cheating Monitoring
+                        </span>
+
+                        <span className="mt-0.5 block text-xs text-slate-400">
+                          Tracks tab switches, window blur and fullscreen exit.
+                          No webcam or microphone access is used.
+                        </span>
+                      </span>
+                    </label>
+
+                    {settings.antiCheating.enabled && (
+                      <div className="mt-4 border-t border-slate-100 pt-4">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          <div>
+                            <label className="mb-2 block text-xs font-semibold text-slate-600">
+                              Max Violations Before Auto-Submit
+                            </label>
+
+                            <input
+                              type="number"
+                              min="1"
+                              max="50"
+                              value={settings.antiCheating.maxViolations}
+                              onChange={(e) =>
+                                updateAntiCheating(
+                                  "maxViolations",
+                                  e.target.value
+                                )
+                              }
+                              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"
+                            />
+                          </div>
+
+                          <div className="flex flex-col justify-center gap-3 pt-1">
+                            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  settings.antiCheating.warningEnabled
+                                }
+                                onChange={(e) =>
+                                  updateAntiCheating(
+                                    "warningEnabled",
+                                    e.target.checked
+                                  )
+                                }
+                                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              Show warning before auto-submit
+                            </label>
+
+                            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  settings.antiCheating.autoSubmitOnLimit
+                                }
+                                onChange={(e) =>
+                                  updateAntiCheating(
+                                    "autoSubmitOnLimit",
+                                    e.target.checked
+                                  )
+                                }
+                                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              Auto-submit when limit reached
+                            </label>
+
+                            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  settings.antiCheating.fullscreenRequired
+                                }
+                                onChange={(e) =>
+                                  updateAntiCheating(
+                                    "fullscreenRequired",
+                                    e.target.checked
+                                  )
+                                }
+                                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              Count fullscreen exit as a violation
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* RESULT VISIBILITY */}
+                  <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                    <p className="text-sm font-bold text-slate-800">
+                      Result Declaration
+                    </p>
+
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      Choose when students can see their score and answers.
+                    </p>
+
+                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      {[
+                        { value: "instant", label: "Instant Declaration" },
+                        { value: "scheduled", label: "Scheduled Declaration" },
+                        { value: "admin_only", label: "Admin Only" },
+                      ].map((option) => {
+                        const selected =
+                          settings.resultVisibility.mode === option.value;
+
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            onClick={() =>
+                              updateResultVisibility("mode", option.value)
+                            }
+                            className={`rounded-xl border-2 px-3 py-3.5 text-xs font-bold transition sm:text-sm ${
+                              selected
+                                ? "border-indigo-400 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-100"
+                                : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/40"
+                            }`}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {settings.resultVisibility.mode === "scheduled" && (
+                      <div className="mt-4">
+                        <label className="mb-2 block text-xs font-semibold text-slate-600">
+                          Declaration Date &amp; Time (IST)
+                        </label>
+
+                        <input
+                          type="datetime-local"
+                          value={settings.resultVisibility.declarationAt}
+                          onChange={(e) =>
+                            updateResultVisibility(
+                              "declarationAt",
+                              e.target.value
+                            )
+                          }
+                          className={`h-11 w-full rounded-xl border bg-slate-50 px-4 text-sm text-slate-800 outline-none transition focus:bg-white focus:ring-4 ${
+                            validationErrors.declarationAt
+                              ? "border-red-400 focus:border-red-400 focus:ring-red-100"
+                              : "border-slate-200 focus:border-indigo-400 focus:ring-indigo-100"
+                          }`}
+                        />
+
+                        {validationErrors.declarationAt && (
+                          <p className="mt-2 flex items-center gap-1 text-sm text-red-500">
+                            <AlertCircle size={16} />
+                            {validationErrors.declarationAt}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {settings.resultVisibility.mode === "admin_only" && (
+                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-700">
+                        Results stay hidden from students until an admin
+                        declares them from the Results page.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* STEP 4 */}
+                <div>
+                  <div className="mb-4 flex items-center gap-3">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+                      4
                     </span>
 
                     <div>

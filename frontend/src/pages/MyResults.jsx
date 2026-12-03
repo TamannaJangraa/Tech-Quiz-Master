@@ -110,26 +110,32 @@ const MyResults = () => {
   // SUMMARY
   // ========================================
 
+  // Analytics are computed only from results the student is allowed to see.
+  // Undeclared (scheduled / admin-only) attempts never contribute a score.
+  const declaredResults = results.filter(
+    (result) => (result.resultStatus || "declared") === "declared"
+  );
+
   const totalAttempts = results.length;
 
   const averageScore =
-    totalAttempts > 0
+    declaredResults.length > 0
       ? Math.round(
-          results.reduce((sum, result) => {
+          declaredResults.reduce((sum, result) => {
             const percentage =
               result.totalQuestions > 0
                 ? (result.correct / result.totalQuestions) * 100
                 : 0;
 
             return sum + percentage;
-          }, 0) / totalAttempts
+          }, 0) / declaredResults.length
         )
       : 0;
 
   const bestScore =
-    totalAttempts > 0
+    declaredResults.length > 0
       ? Math.max(
-          ...results.map((result) =>
+          ...declaredResults.map((result) =>
             result.totalQuestions > 0
               ? Math.round(
                   (result.correct /
@@ -141,11 +147,18 @@ const MyResults = () => {
         )
       : 0;
 
-  const totalCorrect = results.reduce(
-    (sum, result) =>
-      sum + (result.correct || 0),
-    0
-  );
+  const formatDeclaredAt = (value) => {
+    if (!value) return "";
+    try {
+      return new Date(value).toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+    } catch {
+      return "";
+    }
+  };
 
   // ========================================
   // MAIN UI
@@ -197,7 +210,7 @@ const MyResults = () => {
         </div>
 
         {/* ================= SUMMARY CARDS ================= */}
-        {results.length > 0 && (
+        {declaredResults.length > 0 && (
           <div className="mt-8 grid gap-4 sm:grid-cols-3">
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -288,6 +301,9 @@ const MyResults = () => {
             <div className="space-y-5">
 
               {results.map((result, index) => {
+                const status = result.resultStatus || "declared";
+                const isDeclared = status === "declared";
+
                 const percentage =
                   result.totalQuestions > 0
                     ? Math.round(
@@ -298,10 +314,44 @@ const MyResults = () => {
                     : 0;
 
                 const hasReview =
+                  isDeclared &&
                   Array.isArray(
                     result.answerReview
                   ) &&
                   result.answerReview.length > 0;
+
+                const statusBadge = {
+                  declared: {
+                    label: "Result Declared",
+                    className: "bg-emerald-50 text-emerald-600",
+                  },
+                  scheduled: {
+                    label: "Scheduled",
+                    className: "bg-indigo-50 text-indigo-600",
+                  },
+                  awaiting: {
+                    label: "Awaiting Declaration",
+                    className: "bg-amber-50 text-amber-600",
+                  },
+                  confidential: {
+                    label: "Submitted — Result Confidential",
+                    className: "bg-slate-100 text-slate-600",
+                  },
+                }[status] || {
+                  label: "Result Declared",
+                  className: "bg-emerald-50 text-emerald-600",
+                };
+
+                const pendingMessage =
+                  status === "confidential"
+                    ? "Your quiz was submitted successfully. Your score is currently confidential and will be shared by the administrator."
+                    : status === "scheduled"
+                      ? `Your quiz has been submitted successfully. Results will be announced${
+                          result.declarationScheduledAt
+                            ? ` on ${formatDeclaredAt(result.declarationScheduledAt)} (IST)`
+                            : ""
+                        }.`
+                      : "Your quiz has been submitted successfully. Results will be announced soon.";
 
                 return (
                   <div
@@ -344,92 +394,110 @@ const MyResults = () => {
                                   : "Date unavailable"}
                               </span>
                             </div>
+
+                            <div className="mt-3">
+                              <span
+                                className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${statusBadge.className}`}
+                              >
+                                {statusBadge.label}
+                              </span>
+                            </div>
                           </div>
 
                         </div>
 
-                        {/* SCORE */}
-                        <div className="sm:text-right">
-                          <p className="text-3xl font-extrabold text-indigo-600">
-                            {result.correct} /{" "}
-                            {result.totalQuestions}
-                          </p>
+                        {/* SCORE (declared results only) */}
+                        {isDeclared && (
+                          <div className="sm:text-right">
+                            <p className="text-3xl font-extrabold text-indigo-600">
+                              {result.correct} /{" "}
+                              {result.totalQuestions}
+                            </p>
 
-                          <p className="mt-1 text-sm font-medium text-slate-500">
-                            {percentage}% Score
-                          </p>
-                        </div>
-
-                      </div>
-
-                      {/* SCORE BAR */}
-                      <div className="mt-6">
-
-                        <div className="mb-2 flex justify-between text-xs font-semibold text-slate-500">
-                          <span>Performance</span>
-
-                          <span>
-                            {percentage}%
-                          </span>
-                        </div>
-
-                        <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all"
-                            style={{
-                              width: `${percentage}%`,
-                            }}
-                          />
-                        </div>
+                            <p className="mt-1 text-sm font-medium text-slate-500">
+                              {percentage}% Score
+                            </p>
+                          </div>
+                        )}
 
                       </div>
 
-                      {/* STATS */}
-                      <div className="mt-5 grid grid-cols-2 gap-3">
+                      {isDeclared ? (
+                        <>
+                          {/* SCORE BAR */}
+                          <div className="mt-6">
 
-                        <div className="rounded-xl bg-emerald-50 p-4">
-                          <div className="flex items-center gap-2 text-emerald-600">
-                            <CheckCircle size={18} />
+                            <div className="mb-2 flex justify-between text-xs font-semibold text-slate-500">
+                              <span>Performance</span>
 
-                            <span className="text-xs font-semibold uppercase tracking-wide">
-                              Correct
-                            </span>
+                              <span>
+                                {percentage}%
+                              </span>
+                            </div>
+
+                            <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all"
+                                style={{
+                                  width: `${percentage}%`,
+                                }}
+                              />
+                            </div>
+
                           </div>
 
-                          <p className="mt-1 text-xl font-bold text-emerald-700">
-                            {result.correct}
-                          </p>
-                        </div>
+                          {/* STATS */}
+                          <div className="mt-5 grid grid-cols-2 gap-3">
 
-                        <div className="rounded-xl bg-red-50 p-4">
-                          <div className="flex items-center gap-2 text-red-600">
-                            <XCircle size={18} />
+                            <div className="rounded-xl bg-emerald-50 p-4">
+                              <div className="flex items-center gap-2 text-emerald-600">
+                                <CheckCircle size={18} />
 
-                            <span className="text-xs font-semibold uppercase tracking-wide">
-                              Wrong
-                            </span>
+                                <span className="text-xs font-semibold uppercase tracking-wide">
+                                  Correct
+                                </span>
+                              </div>
+
+                              <p className="mt-1 text-xl font-bold text-emerald-700">
+                                {result.correct}
+                              </p>
+                            </div>
+
+                            <div className="rounded-xl bg-red-50 p-4">
+                              <div className="flex items-center gap-2 text-red-600">
+                                <XCircle size={18} />
+
+                                <span className="text-xs font-semibold uppercase tracking-wide">
+                                  Wrong
+                                </span>
+                              </div>
+
+                              <p className="mt-1 text-xl font-bold text-red-700">
+                                {result.wrong}
+                              </p>
+                            </div>
+
                           </div>
 
-                          <p className="mt-1 text-xl font-bold text-red-700">
-                            {result.wrong}
-                          </p>
+                          {/* REVIEW */}
+                          {hasReview && (
+                            <button
+                              onClick={() =>
+                                setSelectedResult(
+                                  result
+                                )
+                              }
+                              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-3 font-semibold text-indigo-600 transition hover:bg-indigo-100"
+                            >
+                              <Eye size={18} />
+                              Review Incorrect Answers
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">
+                          {pendingMessage}
                         </div>
-
-                      </div>
-
-                      {/* REVIEW */}
-                      {hasReview && (
-                        <button
-                          onClick={() =>
-                            setSelectedResult(
-                              result
-                            )
-                          }
-                          className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-3 font-semibold text-indigo-600 transition hover:bg-indigo-100"
-                        >
-                          <Eye size={18} />
-                          Review Incorrect Answers
-                        </button>
                       )}
 
                     </div>

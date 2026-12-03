@@ -34,6 +34,12 @@ const Navbar = () => {
   const inAdminPanel = location.pathname.startsWith("/admin");
   const showSwitcher = (isLoaded && isSignedIn && isAdmin) || inAdminPanel;
 
+  // Inside the Admin Workspace the top navbar is reduced to branding, the
+  // Student View switcher and the profile avatar. Every student navigation
+  // link (My Results / Analysis / Leaderboard) is hidden here only — the
+  // student navbar itself is untouched.
+  const showStudentNav = !inAdminPanel;
+
   // A single switcher moves an admin between the student site and the panel.
   const handlePanelSwitch = () => {
     setMobileOpen(false);
@@ -122,7 +128,9 @@ const Navbar = () => {
 
         {/* ================= DESKTOP NAVIGATION ================= */}
         <div className="hidden items-center gap-1.5 md:flex lg:gap-3">
-          {isLoaded && isSignedIn &&
+          {showStudentNav &&
+            isLoaded &&
+            isSignedIn &&
             navItems.map((item) => {
               const Icon = item.icon;
               return (
@@ -141,7 +149,7 @@ const Navbar = () => {
               );
             })}
 
-          {!isSignedIn && isLoaded && (
+          {showStudentNav && !isSignedIn && isLoaded && (
             <button
               onClick={() => goTo("/leaderboard")}
               className={navLinkClass("/leaderboard")}
@@ -244,7 +252,9 @@ const Navbar = () => {
         <div className="absolute inset-x-0 top-[76px] z-40 border-b border-slate-200 bg-white shadow-xl md:hidden">
           <div className="mx-auto max-w-7xl px-4 py-4">
             <div className="space-y-1.5">
-              {isLoaded && isSignedIn &&
+              {showStudentNav &&
+                isLoaded &&
+                isSignedIn &&
                 navItems.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -264,7 +274,7 @@ const Navbar = () => {
                 })}
 
               {/* Leaderboard is public — only shown standalone when signed out */}
-              {isLoaded && !isSignedIn && (
+              {showStudentNav && isLoaded && !isSignedIn && (
                 <button
                   onClick={() => goTo("/leaderboard")}
                   className={`flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-left text-sm font-semibold transition ${

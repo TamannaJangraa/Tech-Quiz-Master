@@ -423,6 +423,36 @@ export const getDashboardDetails = async (req, res) => {
         createdAt:
           result.createdAt || null,
 
+        submissionType:
+          result.submissionType || "manual",
+
+        violationCount:
+          result.violationCount || 0,
+
+        cheatingDetected:
+          result.cheatingDetected === true,
+
+        autoSubmissionReason:
+          result.autoSubmissionReason || "",
+
+        cheatingEvents:
+          Array.isArray(result.cheatingEvents)
+            ? result.cheatingEvents.map((event) => ({
+                eventType: event.eventType,
+                timestamp: event.timestamp,
+                violationNumber: event.violationNumber,
+              }))
+            : [],
+
+        resultVisibilityMode:
+          result.resultVisibilityMode || "instant",
+
+        declarationScheduledAt:
+          result.declarationScheduledAt || null,
+
+        resultDeclared:
+          result.resultDeclared === true,
+
         status: "submitted",
       }));
 

@@ -6,12 +6,14 @@ import {
   Sparkles,
   Users,
   BarChart3,
+  ClipboardList,
 } from "lucide-react";
 import Navbar from "../components/Navbar";
 
 const tabs = [
   { to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/admin/quizzes", label: "Manage Quizzes", icon: ListChecks },
+  { to: "/admin/results", label: "Results", icon: ClipboardList },
   { to: "/admin/ai-generator", label: "AI Quiz Generator", icon: Sparkles },
   { to: "/admin/users", label: "Users", icon: Users },
   { to: "/admin/analytics", label: "Analytics", icon: BarChart3 },

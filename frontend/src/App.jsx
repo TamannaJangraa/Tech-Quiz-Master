@@ -16,6 +16,7 @@ import AdminListPage from "./admin/ListPage";
 import AdminAIGenerator from "./admin/AIGenerator";
 import AdminUsersPage from "./admin/UsersPage";
 import AdminAnalyticsPage from "./admin/AnalyticsPage";
+import AdminResultsPage from "./admin/ResultsPage";
 
 // Shared shell for every /admin/* route: the student navbar, the admin
 // sub-navigation, and the backend-verified admin guard.
@@ -51,6 +52,14 @@ const App = () => {
         element={
           <AdminShell>
             <AdminListPage />
+          </AdminShell>
+        }
+      />
+      <Route
+        path="/admin/results"
+        element={
+          <AdminShell>
+            <AdminResultsPage />
           </AdminShell>
         }
       />

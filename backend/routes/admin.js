@@ -14,6 +14,10 @@ import {
   toggleUserStatus,
   promoteUserToAdmin,
   reconcileOrphanUsers,
+  getResultManagement,
+  getQuizResults,
+  setQuizResultVisibility,
+  exportQuizResults,
 } from "../controllers/adminController.js";
 
 import { generateQuiz } from "../controllers/aiController.js";
@@ -69,6 +73,38 @@ router.delete(
   protect,
   isAdmin,
   deleteQuiz
+);
+
+// ========================================
+// RESULT MANAGEMENT & DECLARATION (ADMIN)
+// ========================================
+
+router.get(
+  "/result-management",
+  protect,
+  isAdmin,
+  getResultManagement
+);
+
+router.get(
+  "/quiz/:id/results",
+  protect,
+  isAdmin,
+  getQuizResults
+);
+
+router.put(
+  "/quiz/:id/result-visibility",
+  protect,
+  isAdmin,
+  setQuizResultVisibility
+);
+
+router.get(
+  "/quiz/:id/export",
+  protect,
+  isAdmin,
+  exportQuizResults
 );
 
 // ========================================

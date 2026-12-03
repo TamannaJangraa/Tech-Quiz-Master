@@ -4,8 +4,55 @@ import User from "../model/user.js";
 import mongoose from "mongoose";
 import { randomInt } from "crypto";
 import { getAuth } from "@clerk/express";
+import {
+  resolveQuizSettings,
+  toPublicSettings,
+  sanitizeCheatingEvents,
+  getResultStatus,
+  isResultDeclared,
+  SUBMISSION_TYPES,
+} from "../utils/quizSettings.js";
 
 const OPTION_KEYS = ["A", "B", "C", "D"];
+
+// Small grace so a submission triggered exactly at the timer boundary (or by
+// the anti-cheat auto-submit as time runs out) is not rejected by flight time.
+const EXPIRY_GRACE_MS = 60 * 1000;
+
+// Fields a student is allowed to receive. Score, answer review and analytics
+// are omitted unless the result is publicly declared for this student.
+const toStudentResult = (result, now = new Date()) => {
+  const obj = result?.toObject ? result.toObject() : { ...(result || {}) };
+  delete obj.questionSnapshot;
+
+  const resultStatus = getResultStatus(obj, now);
+  const declared = resultStatus === "declared";
+
+  const safe = {
+    _id: obj._id,
+    quizId: obj.quizId,
+    technology: obj.technology,
+    level: obj.level,
+    playerName: obj.playerName,
+    totalQuestions: obj.totalQuestions,
+    startDate: obj.startDate,
+    createdAt: obj.createdAt,
+    status: obj.status,
+    timeTaken: obj.timeTaken,
+    submissionType: obj.submissionType || "manual",
+    resultStatus,
+    resultVisibilityMode: obj.resultVisibilityMode || "instant",
+    declarationScheduledAt: obj.declarationScheduledAt || null,
+  };
+
+  if (declared) {
+    safe.correct = obj.correct;
+    safe.wrong = obj.wrong;
+    safe.answerReview = obj.answerReview || [];
+  }
+
+  return safe;
+};
 
 // Cryptographically seeded Fisher-Yates shuffle so every student (and every
 // re-attempt) gets an unpredictable, independent ordering.
@@ -99,6 +146,8 @@ export const startQuizAttempt = async (req, res) => {
     // Randomised, persisted once per attempt. Refresh/resume never reshuffles.
     const questionSnapshot = buildShuffledSnapshot(quiz.questions);
 
+    const settings = resolveQuizSettings(quiz);
+
     const result = await Result.create({
       userId,
       quizId: quiz._id,
@@ -113,6 +162,10 @@ export const startQuizAttempt = async (req, res) => {
       expiresAt,
       questionSnapshot,
       status: "pending",
+      quizSettings: settings,
+      resultVisibilityMode: settings.resultVisibility.mode,
+      declarationScheduledAt: settings.resultVisibility.declarationAt,
+      resultDeclared: settings.resultVisibility.mode === "instant",
     });
 
     return res.status(201).json({
@@ -121,6 +174,7 @@ export const startQuizAttempt = async (req, res) => {
         _id: result._id,
         startDate: result.startDate,
         expiresAt: result.expiresAt,
+        settings: toPublicSettings(settings),
         questions: toClientQuestions(questionSnapshot),
       },
     });
@@ -172,7 +226,7 @@ export const createMyResult = async (req, res) => {
     const { userId } = getAuth(req);
     if (!userId) return res.status(401).json({ success: false, message: "Unauthorized" });
 
-    const { attemptId, answers } = req.body || {};
+    const { attemptId, answers, submissionType, cheatingEvents } = req.body || {};
     if (!attemptId || !Array.isArray(answers)) {
       return res.status(400).json({ success: false, message: "Attempt ID and answers are required" });
     }
@@ -182,16 +236,49 @@ export const createMyResult = async (req, res) => {
 
     // Idempotent response for a repeated submit after a network retry.
     if (attempt.status === "submitted") {
-      const previousResult = attempt.toObject();
-      delete previousResult.questionSnapshot;
-      return res.status(200).json({ success: true, result: previousResult });
+      return res.status(200).json({ success: true, result: toStudentResult(attempt) });
     }
     if (!attempt.questionSnapshot?.length) {
       return res.status(409).json({ success: false, message: "This attempt cannot be graded. Please start a new quiz." });
     }
-    if (attempt.expiresAt && Date.now() > attempt.expiresAt.getTime()) {
+
+    const now = new Date();
+    const expiryTime = attempt.expiresAt ? attempt.expiresAt.getTime() : null;
+    const timeExpired = expiryTime !== null && now.getTime() > expiryTime;
+    // Allow a short grace after expiry so a submission fired exactly on the
+    // timer boundary (or by the anti-cheat auto-submit) still reaches the server.
+    if (timeExpired && now.getTime() > expiryTime + EXPIRY_GRACE_MS) {
       return res.status(410).json({ success: false, message: "Quiz time has expired. This attempt can no longer be submitted." });
     }
+
+    // Authoritative quiz settings for validation + declaration snapshot.
+    const quiz = attempt.quizId ? await Quiz.findById(attempt.quizId).lean() : null;
+    const settings = quiz
+      ? resolveQuizSettings(quiz)
+      : resolveQuizSettings({ settings: attempt.quizSettings || undefined });
+    const antiCheatingEnabled = settings.antiCheating.enabled;
+
+    // Suspicious-activity events: the server re-validates, re-numbers and
+    // bounds everything, so the frontend can never inflate the count.
+    const events = antiCheatingEnabled ? sanitizeCheatingEvents(cheatingEvents) : [];
+    const violationCount = events.length;
+
+    // Only honour the requested submission type when it is a recognised value.
+    let resolvedSubmissionType = SUBMISSION_TYPES.includes(submissionType) ? submissionType : "manual";
+    if (resolvedSubmissionType === "cheating_auto_submit" && !antiCheatingEnabled) {
+      resolvedSubmissionType = "manual";
+    }
+    if (resolvedSubmissionType === "manual" && timeExpired) {
+      resolvedSubmissionType = "time_expired";
+    }
+
+    const cheatingDetected = resolvedSubmissionType === "cheating_auto_submit" || violationCount > 0;
+    const autoSubmissionReason =
+      resolvedSubmissionType === "cheating_auto_submit"
+        ? `Automatically submitted after reaching the maximum of ${settings.antiCheating.maxViolations} suspicious activity warnings.`
+        : resolvedSubmissionType === "time_expired"
+          ? "Automatically submitted because the quiz time limit was reached."
+          : "";
 
     const submittedById = new Map();
     for (const item of answers) {
@@ -215,7 +302,6 @@ export const createMyResult = async (req, res) => {
     });
 
     const correct = answerReview.filter((item) => item.isCorrect).length;
-    const now = new Date();
     const timeTaken = Math.max(0, Math.min(
       Math.floor((now.getTime() - attempt.startDate.getTime()) / 1000),
       attempt.expiresAt ? Math.floor((attempt.expiresAt.getTime() - attempt.startDate.getTime()) / 1000) : Number.MAX_SAFE_INTEGER
@@ -229,6 +315,15 @@ export const createMyResult = async (req, res) => {
           timeTaken,
           answerReview,
           status: "submitted",
+          submissionType: resolvedSubmissionType,
+          cheatingDetected,
+          violationCount,
+          cheatingEvents: events,
+          autoSubmissionReason,
+          quizSettings: settings,
+          resultVisibilityMode: settings.resultVisibility.mode,
+          declarationScheduledAt: settings.resultVisibility.declarationAt,
+          resultDeclared: settings.resultVisibility.mode === "instant",
         },
       },
       { new: true, runValidators: true }
@@ -236,13 +331,11 @@ export const createMyResult = async (req, res) => {
 
     if (!updatedAttempt) {
       const alreadySubmitted = await Result.findOne({ _id: attempt._id, userId, status: "submitted" });
-      if (alreadySubmitted) return res.status(200).json({ success: true, result: alreadySubmitted });
+      if (alreadySubmitted) return res.status(200).json({ success: true, result: toStudentResult(alreadySubmitted) });
       return res.status(409).json({ success: false, message: "This attempt has already been submitted" });
     }
 
-    const result = updatedAttempt.toObject();
-    delete result.questionSnapshot;
-    return res.status(200).json({ success: true, result });
+    return res.status(200).json({ success: true, result: toStudentResult(updatedAttempt) });
   } catch (err) {
     console.error("CREATE RESULT ERROR:", err);
     return res.status(500).json({ success: false, message: "Failed to save result" });
@@ -257,9 +350,17 @@ export const getMyResults = async (req, res) => {
     const results = await Result.find({
       userId,
       $or: [{ status: "submitted" }, { status: { $exists: false } }],
-    }).sort({ createdAt: -1 });
+    })
+      .sort({ createdAt: -1 })
+      .select("-questionSnapshot");
 
-    return res.json({ success: true, results });
+    // Score/answers/analytics are stripped for any result the declaration
+    // rules do not make public yet — enforced here, not in the UI.
+    const now = new Date();
+    return res.json({
+      success: true,
+      results: results.map((result) => toStudentResult(result, now)),
+    });
   } catch (err) {
     console.error("GET RESULTS ERROR:", err);
     return res.status(500).json({ success: false, message: "Failed to load results" });
@@ -418,13 +519,18 @@ export const getMyAnalysis = async (req, res) => {
       return res.status(401).json({ success: false, message: "Unauthorized" });
     }
 
-    const results = await Result.find({
+    const allResults = await Result.find({
       userId,
       $or: [{ status: "submitted" }, { status: { $exists: false } }],
     })
       .sort({ createdAt: 1 })
       .select("-questionSnapshot")
       .lean();
+
+    // Analytics must never be derived from results the student cannot see yet
+    // (scheduled-undeclared or admin-only attempts are excluded entirely).
+    const now = new Date();
+    const results = allResults.filter((result) => isResultDeclared(result, now));
 
     const metrics = computeAnalysisMetrics(results);
 
@@ -491,6 +597,7 @@ export const getMyAnalysis = async (req, res) => {
 
 export const getLeaderboard = async (req, res) => {
   try {
+    const now = new Date();
     const results = await Result.aggregate([
       // ========================================
       // ONLY SUBMITTED RESULTS
@@ -507,6 +614,28 @@ export const getLeaderboard = async (req, res) => {
               status: {
                 $exists: false,
               },
+            },
+          ],
+        },
+      },
+
+      // ========================================
+      // ONLY PUBLICLY DECLARED RESULTS
+      // admin_only is never public; scheduled results are public only once
+      // their declaration time has passed (server time) or an admin declared
+      // them early. Legacy results (no mode) default to instant/visible.
+      // ========================================
+
+      {
+        $match: {
+          $or: [
+            { resultVisibilityMode: { $in: [null, "instant"] } },
+            { resultDeclared: true },
+            {
+              $and: [
+                { resultVisibilityMode: "scheduled" },
+                { declarationScheduledAt: { $ne: null, $lte: now } },
+              ],
             },
           ],
         },

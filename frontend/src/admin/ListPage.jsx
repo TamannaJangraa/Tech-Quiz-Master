@@ -75,6 +75,43 @@ const formatDate = (date) => {
   });
 };
 
+// Converts a stored date into the "YYYY-MM-DDTHH:mm" shape that a
+// <input type="datetime-local"> expects (in the admin's local timezone).
+const toLocalInputValue = (date) => {
+  if (!date) return "";
+
+  const parsed = new Date(date);
+
+  if (Number.isNaN(parsed.getTime())) return "";
+
+  const pad = (value) => String(value).padStart(2, "0");
+
+  return `${parsed.getFullYear()}-${pad(
+    parsed.getMonth() + 1
+  )}-${pad(parsed.getDate())}T${pad(
+    parsed.getHours()
+  )}:${pad(parsed.getMinutes())}`;
+};
+
+const buildSettingsFromQuiz = (quiz) => {
+  const antiCheating = quiz.settings?.antiCheating || {};
+  const resultVisibility = quiz.settings?.resultVisibility || {};
+
+  return {
+    antiCheating: {
+      enabled: antiCheating.enabled === true,
+      maxViolations: antiCheating.maxViolations ?? 3,
+      warningEnabled: antiCheating.warningEnabled !== false,
+      autoSubmitOnLimit: antiCheating.autoSubmitOnLimit !== false,
+      fullscreenRequired: antiCheating.fullscreenRequired === true,
+    },
+    resultVisibility: {
+      mode: resultVisibility.mode || "instant",
+      declarationAt: toLocalInputValue(resultVisibility.declarationAt),
+    },
+  };
+};
+
 const getAnswerKeyFromQuestion = (question) => {
   const answer = (
     question.answer ||
@@ -252,6 +289,7 @@ const ListPage = () => {
         30,
       questions:
         formattedQuestions,
+      settings: buildSettingsFromQuiz(quiz),
     });
   };
 
@@ -271,6 +309,34 @@ const ListPage = () => {
     setEditForm((previous) => ({
       ...previous,
       [field]: value,
+    }));
+  };
+
+  // UPDATE ANTI-CHEATING SETTINGS
+  const updateAntiCheating = (field, value) => {
+    setEditForm((previous) => ({
+      ...previous,
+      settings: {
+        ...previous.settings,
+        antiCheating: {
+          ...previous.settings.antiCheating,
+          [field]: value,
+        },
+      },
+    }));
+  };
+
+  // UPDATE RESULT VISIBILITY SETTINGS
+  const updateResultVisibility = (field, value) => {
+    setEditForm((previous) => ({
+      ...previous,
+      settings: {
+        ...previous.settings,
+        resultVisibility: {
+          ...previous.settings.resultVisibility,
+          [field]: value,
+        },
+      },
     }));
   };
 
@@ -457,6 +523,19 @@ const ListPage = () => {
       }
     }
 
+    if (
+      editForm.settings?.resultVisibility.mode ===
+        "scheduled" &&
+      !editForm.settings.resultVisibility
+        .declarationAt
+    ) {
+      showToast(
+        "error",
+        "Please choose when results should be declared"
+      );
+      return;
+    }
+
     try {
       setSavingEdit(true);
 
@@ -504,6 +583,39 @@ const ListPage = () => {
         ),
 
         questions: cleanedQuestions,
+
+        settings: {
+          antiCheating: {
+            enabled:
+              editForm.settings.antiCheating
+                .enabled === true,
+            maxViolations: Number(
+              editForm.settings.antiCheating
+                .maxViolations
+            ),
+            warningEnabled:
+              editForm.settings.antiCheating
+                .warningEnabled !== false,
+            autoSubmitOnLimit:
+              editForm.settings.antiCheating
+                .autoSubmitOnLimit !== false,
+            fullscreenRequired:
+              editForm.settings.antiCheating
+                .fullscreenRequired === true,
+          },
+          resultVisibility: {
+            mode: editForm.settings
+              .resultVisibility.mode,
+            declarationAt:
+              editForm.settings
+                .resultVisibility.mode ===
+              "scheduled"
+                ? editForm.settings
+                    .resultVisibility
+                    .declarationAt
+                : null,
+          },
+        },
       };
 
       const response = await request(
@@ -1380,6 +1492,197 @@ const ListPage = () => {
                     </div>
 
                   </div>
+                </section>
+
+                {/* MONITORING & RESULT DECLARATION */}
+                <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+
+                  <div className="mb-5">
+                    <h3 className="text-lg font-bold text-slate-900">
+                      Monitoring &amp; Result Declaration
+                    </h3>
+
+                    <p className="mt-1 text-sm text-slate-500">
+                      Configure anti-cheating and when students can see results.
+                    </p>
+                  </div>
+
+                  {/* ANTI-CHEATING */}
+                  <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <input
+                      type="checkbox"
+                      checked={editForm.settings.antiCheating.enabled}
+                      onChange={(e) =>
+                        updateAntiCheating("enabled", e.target.checked)
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+
+                    <span>
+                      <span className="block text-sm font-bold text-slate-800">
+                        Enable Anti-Cheating Monitoring
+                      </span>
+
+                      <span className="mt-0.5 block text-xs text-slate-400">
+                        Tracks tab switches, window blur and fullscreen exit.
+                        No webcam or microphone access is used.
+                      </span>
+                    </span>
+                  </label>
+
+                  {editForm.settings.antiCheating.enabled && (
+                    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+
+                      <div>
+                        <label className="mb-2 block text-xs font-semibold text-slate-600">
+                          Max Violations Before Auto-Submit
+                        </label>
+
+                        <input
+                          type="number"
+                          min="1"
+                          max="50"
+                          value={
+                            editForm.settings.antiCheating.maxViolations
+                          }
+                          onChange={(e) =>
+                            updateAntiCheating(
+                              "maxViolations",
+                              e.target.value
+                            )
+                          }
+                          className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"
+                        />
+                      </div>
+
+                      <div className="flex flex-col justify-center gap-3">
+                        <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={
+                              editForm.settings.antiCheating.warningEnabled
+                            }
+                            onChange={(e) =>
+                              updateAntiCheating(
+                                "warningEnabled",
+                                e.target.checked
+                              )
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          Show warning before auto-submit
+                        </label>
+
+                        <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={
+                              editForm.settings.antiCheating.autoSubmitOnLimit
+                            }
+                            onChange={(e) =>
+                              updateAntiCheating(
+                                "autoSubmitOnLimit",
+                                e.target.checked
+                              )
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          Auto-submit when limit reached
+                        </label>
+
+                        <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={
+                              editForm.settings.antiCheating
+                                .fullscreenRequired
+                            }
+                            onChange={(e) =>
+                              updateAntiCheating(
+                                "fullscreenRequired",
+                                e.target.checked
+                              )
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          Count fullscreen exit as a violation
+                        </label>
+                      </div>
+
+                    </div>
+                  )}
+
+                  {/* RESULT VISIBILITY */}
+                  <div className="mt-5 border-t border-slate-100 pt-5">
+                    <p className="text-sm font-bold text-slate-800">
+                      Result Declaration
+                    </p>
+
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      Choose when students can see their score and answers.
+                    </p>
+
+                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      {[
+                        { value: "instant", label: "Instant Declaration" },
+                        { value: "scheduled", label: "Scheduled Declaration" },
+                        { value: "admin_only", label: "Admin Only" },
+                      ].map((option) => {
+                        const selected =
+                          editForm.settings.resultVisibility.mode ===
+                          option.value;
+
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            onClick={() =>
+                              updateResultVisibility("mode", option.value)
+                            }
+                            className={`rounded-xl border-2 px-3 py-3.5 text-xs font-bold transition sm:text-sm ${
+                              selected
+                                ? "border-indigo-400 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-100"
+                                : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/40"
+                            }`}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {editForm.settings.resultVisibility.mode ===
+                      "scheduled" && (
+                      <div className="mt-4">
+                        <label className="mb-2 block text-xs font-semibold text-slate-600">
+                          Declaration Date &amp; Time (IST)
+                        </label>
+
+                        <input
+                          type="datetime-local"
+                          value={
+                            editForm.settings.resultVisibility.declarationAt
+                          }
+                          onChange={(e) =>
+                            updateResultVisibility(
+                              "declarationAt",
+                              e.target.value
+                            )
+                          }
+                          className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"
+                        />
+                      </div>
+                    )}
+
+                    {editForm.settings.resultVisibility.mode ===
+                      "admin_only" && (
+                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-700">
+                        Results stay hidden from students until an admin
+                        declares them from the Results page.
+                      </p>
+                    )}
+                  </div>
+
                 </section>
 
                 {/* QUESTIONS */}

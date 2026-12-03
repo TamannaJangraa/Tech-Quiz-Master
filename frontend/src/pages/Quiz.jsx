@@ -1,4 +1,5 @@
 import React, {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -24,6 +25,7 @@ import {
   Sparkles,
   Clock3,
   Trophy,
+  AlertTriangle,
 } from "lucide-react";
 
 import { apiRequest } from "../services/api";
@@ -32,6 +34,11 @@ import Question from "../components/Question";
 import Navbar from "../components/Navbar";
 
 const STORAGE_KEY = "techQuizPendingAttempt";
+
+// A single physical action (tab switch) can fire both `blur` and
+// `visibilitychange`. Events inside this window are collapsed into one
+// violation so a single switch is never double-counted.
+const VIOLATION_DEDUP_MS = 1200;
 
 const Quiz = () => {
   const { getToken } = useAuth();
@@ -85,6 +92,61 @@ const Quiz = () => {
   const autoSubmitRef = useRef(false);
 
   const deadlineRef = useRef(null);
+
+  // ---- Anti-cheating monitoring state ----
+  const [violationCount, setViolationCount] = useState(0);
+  const [violationWarning, setViolationWarning] = useState(null);
+
+  const violationCountRef = useRef(0);
+  const cheatingEventsRef = useRef([]);
+  const lastViolationAtRef = useRef(0);
+  const submitTriggeredRef = useRef(false);
+
+  // Always-current snapshot used by the (stable) event handlers and the
+  // auto-submit navigation so it never reads stale state.
+  const answersRef = useRef([]);
+  const playerNameRef = useRef("");
+  const quizRef = useRef(null);
+  const attemptIdRef = useRef(null);
+
+  useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
+
+  useEffect(() => {
+    playerNameRef.current = playerName;
+  }, [playerName]);
+
+  useEffect(() => {
+    quizRef.current = quiz;
+  }, [quiz]);
+
+  useEffect(() => {
+    attemptIdRef.current = attemptId;
+  }, [attemptId]);
+
+  // Single navigation path to the Result page — used by the timer and by the
+  // anti-cheat auto-submit. Guarded so an attempt is submitted exactly once.
+  const goToSubmit = useCallback(
+    (reason, extra = {}) => {
+      if (submitTriggeredRef.current) return;
+      submitTriggeredRef.current = true;
+      autoSubmitRef.current = true;
+
+      navigate("/result", {
+        state: {
+          quiz: quizRef.current,
+          answers: answersRef.current,
+          playerName: playerNameRef.current,
+          attemptId: attemptIdRef.current,
+          submissionType: reason,
+          cheatingEvents: cheatingEventsRef.current,
+          ...extra,
+        },
+      });
+    },
+    [navigate]
+  );
 
   // ========================================
   // LOAD QUIZZES
@@ -250,24 +312,78 @@ const Quiz = () => {
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       setTimeRemaining(remaining);
 
-      if (remaining <= 0 && !autoSubmitRef.current) {
-        autoSubmitRef.current = true;
-        navigate("/result", {
-          state: {
-            quiz,
-            answers,
-            playerName,
-            attemptId,
-            timedOut: true,
-          },
-        });
+      if (remaining <= 0) {
+        goToSubmit("time_expired", { timedOut: true });
       }
     };
 
     updateTimer();
     const timerId = setInterval(updateTimer, 1000);
     return () => clearInterval(timerId);
-  }, [quiz, deadline, attemptId, answers, playerName, navigate]);
+  }, [quiz, deadline, attemptId, goToSubmit]);
+
+  // ========================================
+  // ANTI-CHEATING MONITORING
+  // ========================================
+
+  useEffect(() => {
+    const antiCheating = quiz?.settings?.antiCheating;
+
+    // Monitoring is opt-in per quiz and only runs while an attempt is active.
+    if (!quiz || !attemptId || !antiCheating?.enabled) return;
+
+    const maxViolations = Math.max(1, Number(antiCheating.maxViolations) || 3);
+
+    const recordViolation = (eventType) => {
+      if (submitTriggeredRef.current) return;
+
+      const now = Date.now();
+      if (now - lastViolationAtRef.current < VIOLATION_DEDUP_MS) return;
+      lastViolationAtRef.current = now;
+
+      violationCountRef.current += 1;
+      const count = violationCountRef.current;
+      cheatingEventsRef.current = [
+        ...cheatingEventsRef.current,
+        { eventType, timestamp: new Date().toISOString() },
+      ];
+      setViolationCount(count);
+
+      const remaining = Math.max(0, maxViolations - count);
+
+      if (count >= maxViolations && antiCheating.autoSubmitOnLimit !== false) {
+        setViolationWarning(null);
+        goToSubmit("cheating_auto_submit", { cheatingAutoSubmit: true });
+        return;
+      }
+
+      if (antiCheating.warningEnabled !== false) {
+        setViolationWarning({ count, remaining, eventType });
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) recordViolation("tab_switch");
+    };
+
+    const handleBlur = () => recordViolation("window_blur");
+
+    const handleFullscreenChange = () => {
+      if (antiCheating.fullscreenRequired && !document.fullscreenElement) {
+        recordViolation("fullscreen_exit");
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", handleBlur);
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", handleBlur);
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    };
+  }, [quiz, attemptId, goToSubmit]);
 
   const formatTime = (seconds) => {
     const safeSeconds = Math.max(0, seconds || 0);
@@ -319,6 +435,14 @@ const Quiz = () => {
     deadlineRef.current = null;
     setTimeRemaining(null);
     autoSubmitRef.current = false;
+    submitTriggeredRef.current = false;
+
+    // Reset anti-cheating counters for the new attempt.
+    violationCountRef.current = 0;
+    cheatingEventsRef.current = [];
+    lastViolationAtRef.current = 0;
+    setViolationCount(0);
+    setViolationWarning(null);
 
     attemptStartedRef.current = false;
 
@@ -410,6 +534,7 @@ const Quiz = () => {
           currentQuestion: 0,
           playerName,
           deadline: serverExpiry,
+          cheatingEvents: cheatingEventsRef.current,
           savedAt: new Date().toISOString(),
         })
       );
@@ -494,6 +619,8 @@ const Quiz = () => {
 
         deadline: deadlineRef.current,
 
+        cheatingEvents: cheatingEventsRef.current,
+
         savedAt:
           new Date().toISOString(),
       };
@@ -538,6 +665,8 @@ const Quiz = () => {
           playerName,
           deadline: deadlineRef.current,
 
+          cheatingEvents: cheatingEventsRef.current,
+
           savedAt:
             new Date().toISOString(),
         };
@@ -548,6 +677,10 @@ const Quiz = () => {
         );
       }
     } else {
+      // Claim the single submission slot before navigating, so a blur/focus
+      // change fired at the same moment cannot trigger a competing auto-submit.
+      submitTriggeredRef.current = true;
+
       navigate("/result", {
         state: {
           quiz,
@@ -661,6 +794,17 @@ const Quiz = () => {
       setDeadline(savedDeadline);
       setTimeRemaining(Math.max(0, Math.ceil((savedDeadline - Date.now()) / 1000)));
       autoSubmitRef.current = false;
+      submitTriggeredRef.current = false;
+
+      // Restore any violations already recorded for this attempt.
+      const restoredEvents = Array.isArray(parsed.cheatingEvents)
+        ? parsed.cheatingEvents
+        : [];
+      cheatingEventsRef.current = restoredEvents;
+      violationCountRef.current = restoredEvents.length;
+      lastViolationAtRef.current = 0;
+      setViolationCount(restoredEvents.length);
+      setViolationWarning(null);
 
       attemptStartedRef.current =
         true;
@@ -1196,6 +1340,16 @@ const Quiz = () => {
             </div>
           </div>
 
+          {quiz.settings?.antiCheating?.enabled && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-700">
+              <AlertTriangle size={15} />
+              <span>
+                Monitoring enabled · Violations: {violationCount} /{" "}
+                {quiz.settings.antiCheating.maxViolations || 3}
+              </span>
+            </div>
+          )}
+
         </div>
 
         <Question
@@ -1216,6 +1370,12 @@ const Quiz = () => {
               deadlineRef.current = null;
               setTimeRemaining(null);
               autoSubmitRef.current = false;
+              submitTriggeredRef.current = false;
+              violationCountRef.current = 0;
+              cheatingEventsRef.current = [];
+              lastViolationAtRef.current = 0;
+              setViolationCount(0);
+              setViolationWarning(null);
               attemptStartedRef.current = false;
               localStorage.removeItem(STORAGE_KEY);
               setResumeAvailable(false);
@@ -1250,6 +1410,58 @@ const Quiz = () => {
         )}
 
       </div>
+
+      {violationWarning && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 px-4 py-6 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-6 shadow-2xl sm:p-7">
+
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-600">
+              <AlertTriangle size={28} />
+            </div>
+
+            <h2 className="mt-4 text-center text-xl font-bold text-slate-900">
+              Suspicious Activity Detected
+            </h2>
+
+            <p className="mt-2 text-center text-sm leading-6 text-slate-600">
+              Switching tabs, leaving the quiz window or exiting fullscreen is
+              being monitored during this quiz.
+            </p>
+
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-red-50 p-4 text-center">
+                <p className="text-xs font-semibold uppercase tracking-wide text-red-500">
+                  Violations
+                </p>
+                <p className="mt-1 text-2xl font-extrabold text-red-600">
+                  {violationWarning.count}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-emerald-50 p-4 text-center">
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">
+                  Remaining
+                </p>
+                <p className="mt-1 text-2xl font-extrabold text-emerald-700">
+                  {violationWarning.remaining}
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-4 text-center text-xs text-slate-500">
+              Reaching the allowed limit will automatically submit your quiz.
+            </p>
+
+            <button
+              onClick={() => setViolationWarning(null)}
+              className="mt-5 w-full rounded-xl bg-indigo-600 px-5 py-3 font-semibold text-white shadow-md shadow-indigo-100 transition hover:bg-indigo-700"
+            >
+              I Understand, Continue
+            </button>
+
+          </div>
+        </div>
+      )}
     </div>
   );
 };

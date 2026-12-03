@@ -26,6 +26,8 @@ const Result = () => {
     answers,
     playerName,
     attemptId,
+    submissionType,
+    cheatingEvents,
   } = location.state || {};
 
   const [saved, setSaved] = useState(false);
@@ -41,6 +43,24 @@ const Result = () => {
     ? Math.round((score / totalQuestions) * 100)
     : 0;
   const answerReview = serverResult?.answerReview || [];
+
+  // "declared" | "scheduled" | "awaiting" | "confidential". The server omits
+  // score/answers for everything except "declared".
+  const resultStatus = serverResult?.resultStatus || "declared";
+  const isDeclared = resultStatus === "declared";
+
+  const formatDeclarationTime = (value) => {
+    if (!value) return "";
+    try {
+      return new Date(value).toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+    } catch {
+      return "";
+    }
+  };
 
   // ========================================
   // PERFORMANCE MESSAGE
@@ -118,6 +138,14 @@ const Result = () => {
             selectedOption: answers[index] || "",
           })),
         };
+
+        // Submission reason + violation log come from the quiz screen. The
+        // server re-validates both, so they are advisory only.
+        if (submissionType) payload.submissionType = submissionType;
+        if (Array.isArray(cheatingEvents) && cheatingEvents.length) {
+          payload.cheatingEvents = cheatingEvents;
+        }
+
         const response = await apiRequest(
           "/results/save-result",
           "POST",
@@ -136,7 +164,7 @@ const Result = () => {
     };
 
     submitAnswers();
-  }, [getToken, quiz, answers, attemptId]);
+  }, [getToken, quiz, answers, attemptId, submissionType, cheatingEvents]);
 
   // ========================================
   // DIRECT RESULT PAGE OPEN
@@ -188,6 +216,79 @@ const Result = () => {
     );
   }
 
+  // ========================================
+  // SUBMITTED BUT NOT YET DECLARED
+  // Score, percentage, answers and rank are never rendered (and the server
+  // does not send them) until the result is publicly declared.
+  // ========================================
+
+  if (!isDeclared) {
+    const statusTitle =
+      resultStatus === "confidential"
+        ? "Submitted — Result Confidential"
+        : resultStatus === "scheduled"
+          ? "Result Scheduled"
+          : "Awaiting Declaration";
+
+    const statusMessage =
+      resultStatus === "confidential"
+        ? "Your quiz has been submitted successfully. Your score is currently confidential and will be shared by the administrator."
+        : resultStatus === "scheduled" && serverResult.declarationScheduledAt
+          ? `Your quiz has been submitted successfully. Results will be announced on ${formatDeclarationTime(
+              serverResult.declarationScheduledAt
+            )} (IST).`
+          : "Your quiz has been submitted successfully. Results will be announced soon.";
+
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+
+        <main className="mx-auto flex min-h-[75vh] max-w-xl flex-col items-center justify-center px-5 text-center">
+
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+            <CheckCircle size={32} />
+          </div>
+
+          <h1 className="mt-5 text-2xl font-bold text-slate-900">
+            Quiz Submitted Successfully
+          </h1>
+
+          <span className="mt-3 inline-flex items-center rounded-full bg-indigo-50 px-4 py-1.5 text-sm font-bold text-indigo-600">
+            {statusTitle}
+          </span>
+
+          <p className="mt-4 text-slate-600">{statusMessage}</p>
+
+          {serverResult.submissionType === "cheating_auto_submit" && (
+            <p className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-700">
+              Your quiz was automatically submitted after reaching the allowed
+              limit of monitored suspicious activity.
+            </p>
+          )}
+
+          <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
+            <button
+              onClick={() => navigate("/my-results")}
+              className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 font-semibold text-white shadow-md shadow-indigo-100 transition hover:bg-indigo-700"
+            >
+              <BarChart3 size={18} />
+              My Results
+            </button>
+
+            <button
+              onClick={() => navigate("/")}
+              className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-6 py-3 font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <Home size={18} />
+              Back to Home
+            </button>
+          </div>
+
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />
@@ -233,6 +334,13 @@ const Result = () => {
 
           {/* Score section */}
           <div className="px-5 py-8 sm:px-8">
+
+            {serverResult.submissionType === "cheating_auto_submit" && (
+              <div className="mb-6 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+                This quiz was automatically submitted after reaching the allowed
+                limit of monitored suspicious activity.
+              </div>
+            )}
 
             <div className="grid gap-6 lg:grid-cols-[1fr_1.2fr]">
 
